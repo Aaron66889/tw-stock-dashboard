@@ -3088,11 +3088,31 @@ async function sellResearchV5(code){
  const result={ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,marketSource:market.source,coverage,splitDate:a[split].date,candidateCount:candidates.length,assumptions:{execution:'prior close next open',sellCostPct:.2425,buyCostPct:.1425,benchmark:'daily constant weight, frictionless, 90/95/98% plus retrospective matched exposure',forward:'cash sale proceeds versus holding sold units to session close, ignores actual reentry',stress:'market 20-session drawdown >=5% at signal; not independent crisis episode backtest',scope:'exploratory reused history; total return and split volume basis not independently verified; no live signals'},candidates,generatedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),v:result});return result;
 }
 
+async function replayOfficialRecent(code,today){
+ const months=['2026-08-01','2026-09-01','2026-10-01','2026-11-01','2026-12-01'],out=[];
+ for(const month of months){
+  const key=month.replace(/-/g,''),base='https://www.twse.com.tw/rwd/zh/afterTrading/';
+  const [d,m]=await Promise.all([getJSONQuick(base+'STOCK_DAY?response=json&date='+key+'&stockNo='+code,{'Referer':'https://www.twse.com.tw/'},12000),getJSONQuick(base+'FMTQIK?response=json&date='+key,{'Referer':'https://www.twse.com.tw/'},12000)]);
+  if(!Array.isArray(d?.data)||!Array.isArray(m?.data))throw Error('Official monthly data unavailable '+month);
+  const stocks=d.data.map(r=>({date:twseDate(r[0]),open:n(r[3]),high:n(r[4]),low:n(r[5]),close:n(r[6]),volume:n(r[1])})).filter(x=>x.date&&x.date<=today);
+  const market=m.data.map(r=>({date:twseDate(r[0]),close:n(r[4])})).filter(x=>x.date&&x.date<=today);
+  out.push({month,stocks,market});
+ }
+ return{stocks:out.flatMap(x=>x.stocks).sort((a,b)=>a.date.localeCompare(b.date)),market:out.flatMap(x=>x.market).sort((a,b)=>a.date.localeCompare(b.date))};
+}
+
 async function sellTradeReplay(){
  const code='0050',saleDate='2026-11-23',shares=770,proceeds=66076,h=await officialHistory(code),v=h.validation;
  if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,status:'HISTORY_NOT_VALIDATED',diagnostics:{historyReady:h.ready??null,priceHistoryPass:v?.priceHistoryPass??null,backtestPrecisionPass:v?.backtestPrecisionPass??null,dividendCoveragePass:v?.dividendCoveragePass??null,adjustmentAnomalies:h.adjustmentAnomalies??[],source:h.source??null,rows:h.rows?.length??0,validation:v??null}};
- let market;try{market=await taiexLongHistory()}catch(e){return{ok:true,ready:false,status:'MARKET_HISTORY_UNAVAILABLE',reason:e.message}}
- const a=adjustedRows(h.rows).sort((x,y)=>x.date.localeCompare(y.date)),m=market.rows,mm=new Map(),idx=a.findIndex(x=>x.date===saleDate);
+ 
+ const todayCut=ymdTaipei(),clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()),cut=clock>='14:00'?todayCut:new Date(Date.parse(todayCut+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+ let official;try{official=await replayOfficialRecent(code,cut)}catch(e){return{ok:true,ready:false,status:'OFFICIAL_RECENT_UNAVAILABLE',reason:e.message}}
+ const stockMap=new Map(official.stocks.map(x=>[x.date,x])),marketMap=new Map(official.market.map(x=>[x.date,x])),missing=official.market.filter(x=>!stockMap.has(x.date)||!(stockMap.get(x.date).volume>0)||!(stockMap.get(x.date).open>0)||!(stockMap.get(x.date).close>0)||!(x.close>0)).map(x=>x.date);
+ const extra=official.stocks.filter(x=>!marketMap.has(x.date)).map(x=>x.date);
+ if(missing.length||extra.length||official.stocks.length<65)return{ok:true,ready:false,status:'OFFICIAL_SESSION_GAP',missing,extra,stockDays:official.stocks.length,marketDays:official.market.length};
+ const first=official.stocks[0].date,events=(h.corporateActions||[]).filter(x=>x.date>=first&&x.date<=cut);
+ if(events.length)return{ok:true,ready:false,status:'RECENT_CORPORATE_ACTION_REVIEW',events};
+ const a=official.stocks.map(x=>({...x,aClose:x.close,aOpen:x.open})),m=official.market,mm=new Map(),idx=a.findIndex(x=>x.date===saleDate);
  if(idx<61)return{ok:true,ready:false,status:'SALE_DATE_NOT_AVAILABLE'};
  for(let i=59;i<m.length;i++){const c=m[i].close,ma=m.slice(i-59,i+1).reduce((s,x)=>s+x.close,0)/60;mm.set(m[i].date,{close:c,ma60:ma,bear:c<ma,dd:1-c/Math.max(...m.slice(i-19,i+1).map(x=>x.close))})}
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()),end=a.findLastIndex(x=>x.date<today||(x.date===today&&parts>='14:00'));
@@ -3100,7 +3120,7 @@ async function sellTradeReplay(){
  const rows=[];for(let i=idx-1;i<=end;i++){const x=a[i],vs=a.slice(i-20,i).map(z=>z.volume),vr=vs.every(z=>Number.isFinite(z)&&z>0)&&x.volume>0?x.volume/(vs.reduce((s,z)=>s+z,0)/20):null,ma=w=>a.slice(i-w+1,i+1).reduce((s,z)=>s+z.aClose,0)/w,m20=ma(20),m60=ma(60),d=x.aClose/a[i-1].aClose-1,market=mm.get(x.date)||null,base=vr==null?null:vr>=1.5&&d<=-.02&&x.aClose<m60,above=x.aClose>m20;
  rows.push({date:x.date,rawOpen:x.open,rawClose:x.close,adjustedClose:x.aClose,adjustedMA20:m20,adjustedMA60:m60,changePct:d*100,volumeRatio:vr,market,sell:{none:base,marketBear:base===false?false:base==null||!market?null:market.bear,marketStress:base===false?false:base==null||!market?null:market.bear&&market.dd>=.05},buy:{ma20:above,marketRecovery:!above?false:market?!market.bear:null},nextSession:a[i+1]?.date??null})}
  const scenarios=['ma20','marketRecovery'].map(rule=>{const signal=rows.find(z=>z.date>=saleDate&&z.buy[rule]===true),execution=signal?a.find(x=>x.date===signal.nextSession&&x.date<=a[end].date):null,price=execution?.open,qty=price>0?Math.floor(proceeds/(price*1.001425)):null;return{rule,signalDate:signal?.date??null,executionDate:execution?.date??null,executionPrice:price??null,sharesBought:qty,shareDifference:qty==null?null:qty-shares,cashRemaining:qty==null?null:proceeds-qty*price*1.001425,status:qty!=null?'SIMULATED_FILLED':signal?'AWAITING_VALID_NEXT_OPEN':'NO_SIGNAL'}});
- const last=a[end],current=last.close;return{ok:true,ready:true,status:'DIAGNOSTIC_ONLY',code,saleDate,shares,proceeds,breakEvenPrice:proceeds/(shares*1.001425),source:h.source,marketSource:market.source,salePriorClose:rows[0],rows,scenarios,latest:{date:last.date,close:current,sharesAffordable:current>0?Math.floor(proceeds/(current*1.001425)):null,cashVsHoldPriceOnly:proceeds-shares*current},limitations:['actual sale forced; not a continuous V5 state replay','close signals execute next session open; no intraday reconstruction','raw execution prices assumed comparable to actual broker prices; verify against broker','no dividend or cash interest in actual cash comparison','historical three-layer snapshots unavailable; not reconstructed','known outcome diagnostic, not independent validation','today excluded before 14:00 Taipei; provider finality not independently verified'],generatedAt:new Date().toISOString()};
+ const last=a[end],current=last.close;return{ok:true,ready:true,status:'DIAGNOSTIC_ONLY',code,saleDate,shares,proceeds,breakEvenPrice:proceeds/(shares*1.001425),source:'TWSE STOCK_DAY monthly raw OHLCV',marketSource:'TWSE FMTQIK monthly index',officialCoverage:{stockDays:a.length,marketDays:m.length,first:a[0].date,last:a.at(-1).date,missing,extra},salePriorClose:rows[0],rows,scenarios,latest:{date:last.date,close:current,sharesAffordable:current>0?Math.floor(proceeds/(current*1.001425)):null,cashVsHoldPriceOnly:proceeds-shares*current},limitations:['actual sale forced; not a continuous V5 state replay','close signals execute next session open; no intraday reconstruction','raw execution prices assumed comparable to actual broker prices; verify against broker','no dividend or cash interest in actual cash comparison','historical three-layer snapshots unavailable; not reconstructed','known outcome diagnostic, not independent validation','today excluded before 14:00 Taipei; provider finality not independently verified'],generatedAt:new Date().toISOString()};
 }
 
 function preopenSnapshotStore(){const x=diskRead(PREOPEN_SNAPSHOT_FILE);return x&&typeof x==='object'?x:{}}
