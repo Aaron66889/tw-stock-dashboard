@@ -2953,6 +2953,32 @@ async function backtest(code){
  const result={ok:true,ready:true,status:'READY',code,name:META[code].name,listed:META[code].listed,firstDate:v.first,lastDate:v.last,source:h.source,historyDays:h.rows.length,validation:v,corporateActions:h.corporateActions,chaseCalibration,scope:v.fullHistoryPass?'上市日至今完整歷史價格核心回測':`長期價格核心樣本回測（PARTIAL）：${v.first}～${v.last}，${v.rows}交易日；未宣稱上市日至今完整。`,slices,ab:{antiChaseOn:metrics(on),antiChaseOff:metrics(off)},walkForward:wf,computeMs:Date.now()-started,generatedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),v:result});return result;
 }
 
+// Isolated, read-only sell research. No live signal or holdings mutation.
+async function sellResearch(code){
+ const h=await officialHistory(code),v=h.validation;
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)
+  return {ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED',validation:v||null,progress:h.progress||null};
+ const a=adjustedRows(h.rows).slice().sort((x,y)=>x.date.localeCompare(y.date));
+ const key='sell-research:v1:'+code+':'+a.at(-1)?.date+':'+a.length;
+ const old=cache.get(key);if(old&&Date.now()-old.at<3600000)return old.v;
+ const rules=['ma20Break','ma60Break','drawdown8','overheatReversal'], horizons=[5,20,60], events=Object.fromEntries(rules.map(k=>[k,[]]));
+ const ma=(i,w)=>a.slice(i-w+1,i+1).reduce((s,x)=>s+x.aClose,0)/w;
+ for(let i=60;i<a.length-1;i++){
+  const c=a[i].aClose,p=a[i-1].aClose,m20=ma(i,20),m60=ma(i,60),peak=Math.max(...a.slice(i-19,i+1).map(x=>x.aClose)),priorPeak=Math.max(...a.slice(i-20,i).map(x=>x.aClose));
+  const flags=[c<m20&&p>=ma(i-1,20),c<m60&&p>=ma(i-1,60),c/peak<=.92&&p/priorPeak>.92,p/ma(i-1,20)>=1.08&&c/p<=.98];
+  const entry=a[i+1].aOpen;if(!(entry>0))continue;
+  rules.forEach((k,j)=>{if(flags[j])events[k].push({i:i+1,date:a[i+1].date,entry})});
+ }
+ const split=a[Math.floor(a.length*.7)]?.date;
+ const summarize=(list,w)=>{const eligible=list.filter(e=>e.i+w-1<a.length),selected=[];let end=-1;
+  for(const e of eligible){if(e.i>end){selected.push(e);end=e.i+w-1}}
+  const values=selected.map(e=>{const close=a[e.i+w-1].aClose;return (e.entry*(1-.002425)/close-1)*100});
+  return {samples:values.length,meanRelativePct:values.length?values.reduce((s,x)=>s+x,0)/values.length:null,winRatePct:values.length?100*values.filter(x=>x>0).length/values.length:null};
+ };
+ const result={ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,firstDate:a[0]?.date,lastDate:a.at(-1)?.date,splitDate:split,assumptions:{execution:'next session adjusted open',comparison:'cash after assumed sell fee and tax versus adjusted close buy-and-hold; no reentry',sellCostPct:.2425,overlap:'non-overlapping within rule and horizon',scope:'price-only fixed rules; no live signal; no historical constituent or institutional data'},rules:Object.fromEntries(rules.map(k=>[k,Object.fromEntries(horizons.map(w=>[w,{train:summarize(events[k].filter(e=>a[e.i+w-1]?.date<split),w),test:summarize(events[k].filter(e=>e.date>=split),w)}]))])),generatedAt:new Date().toISOString()};
+ cache.set(key,{at:Date.now(),v:result});return result;
+}
+
 function preopenSnapshotStore(){const x=diskRead(PREOPEN_SNAPSHOT_FILE);return x&&typeof x==='object'?x:{}}
 function getPreopenSnapshot(day=ymdTaipei()){return preopenSnapshotStore()[day]||null}
 function savePreopenSnapshot(snapshot){
@@ -4254,6 +4280,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/constituents'){const code=u.searchParams.get('code')||'0050',date=u.searchParams.get('date')||null;return safeApi(res,'constituents',()=>ETF.includes(code)?constituents(code,date):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-health'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-health',()=>ETF.includes(code)?constituentHealth(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
+ if(u.pathname==='/api/sell-research'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research',()=>ETF.includes(code)?sellResearch(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/backtest'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'backtest',()=>ETF.includes(code)?backtest(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/trade-performance'){return safeApi(res,'trade-performance',()=>tradePerformance(u.searchParams.get('code'),u.searchParams.get('entryDate'),u.searchParams.get('entryPrice'),u.searchParams.get('layer2Low'),u.searchParams.get('layer3Low'),u.searchParams.get('layer1High')))}
  try{let rel=u.pathname==='/'?'/index.html':u.pathname.replace(/\.\./g,''),f=path.join(PUBLIC,rel);if(!f.startsWith(PUBLIC)||!fs.existsSync(f)||fs.statSync(f).isDirectory())return send(res,404,'Not found','text/plain; charset=utf-8');const type=mime(f);res.writeHead(200,{'Content-Type':type,'Cache-Control':/\.html$|\.js$|\.css$/.test(f)?'no-store, max-age=0':'public,max-age=120','X-Content-Type-Options':'nosniff'});return res.end(fs.readFileSync(f))}catch(e){return send(res,500,'Static error','text/plain; charset=utf-8')}
