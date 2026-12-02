@@ -3166,7 +3166,7 @@ async function sellResearchV8(code){
 async function sellResearchV9(code){
  if(code!=='0050')return{ok:false,error:'V9 research limited to 0050'};
  const h=await officialHistory(code),v=h.validation;
- if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED'};
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED',diagnostics:{historyReady:h.ready??null,rows:h.rows?.length??0,priceHistoryPass:v?.priceHistoryPass??null,backtestPrecisionPass:v?.backtestPrecisionPass??null,dividendCoveragePass:v?.dividendCoveragePass??null,adjustmentAnomalies:h.adjustmentAnomalies?.length??0,source:h.source??null,historyStatus:h.status??null}};
  const a=adjustedRows(h.rows).slice().sort((x,y)=>x.date.localeCompare(y.date));if(a.length<300)return{ok:true,ready:false,code,status:'INSUFFICIENT_HISTORY'};
  let market;try{market=await taiexLongHistory()}catch(e){return{ok:true,ready:false,code,status:'MARKET_HISTORY_UNAVAILABLE',reason:e.message}}
  const key='sell-research:v9:'+code+':'+a.at(-1).date+':'+market.rows.at(-1)?.date,old=cache.get(key);if(old&&Date.now()-old.at<3600000)return old.v;
