@@ -2979,6 +2979,46 @@ async function sellResearch(code){
  cache.set(key,{at:Date.now(),v:result});return result;
 }
 
+// V2: fixed candidate strategies, chronological holdout, no live execution.
+async function sellResearchV2(code){
+ const h=await officialHistory(code),v=h.validation;
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED'};
+ const a=adjustedRows(h.rows).slice().sort((x,y)=>x.date.localeCompare(y.date));
+ const key='sell-research:v2:'+code+':'+a.at(-1)?.date+':'+a.length,old=cache.get(key);if(old&&Date.now()-old.at<3600000)return old.v;
+ const split=Math.floor(a.length*.7),fee=.001425,tax=.001;
+ const ma=(i,w)=>a.slice(i-w+1,i+1).reduce((s,x)=>s+x.aClose,0)/w;
+ const features=a.map((x,i)=>i<60?null:{c:x.aClose,m20:ma(i,20),m60:ma(i,60),slope:ma(i,20)/ma(i-5,20)-1,dd:x.aClose/Math.max(...a.slice(i-19,i+1).map(y=>y.aClose))-1});
+ const candidates=[];
+ for(const dd of [.03,.05,.08,.10,.12,.15])for(const confirm of [1,3])for(const trend of [false,true])for(const reentry of ['ma20','bounce5','timeout20']){
+  const run=(start,end)=>{
+   let units=1,cash=0,held=true,exitIndex=-1,low=Infinity,peak=1,basePeak=1,mdd=0,baseMdd=0,sales=0,buys=0,skipped=0,daysCash=0;
+   const base=a[start].aClose;
+   for(let i=start+1;i<=end;i++){
+    const f=features[i-1],o=a[i].aOpen;
+    if(f&&o>0){
+     if(held){
+      const risk=Array.from({length:confirm},(_,j)=>features[i-1-j]).every(z=>z&&z.dd<=-dd&&(!trend||(z.c<z.m60&&z.slope<0)));
+      if(risk){cash=units*o*(1-fee-tax);units=0;held=false;exitIndex=i;low=o;sales++}
+     }else{
+      low=Math.min(low,f.c);
+      const recover=reentry==='ma20'?f.c>f.m20:reentry==='bounce5'?f.c>=low*1.05:i-exitIndex>=20;
+      if(recover||i-exitIndex>=60){units=cash/(o*(1+fee));cash=0;held=true;buys++}
+     }
+    }else if(!(o>0))skipped++;
+    if(!held)daysCash++;
+    const value=(cash+units*a[i].aClose)/base,b=a[i].aClose/base;
+    peak=Math.max(peak,value);basePeak=Math.max(basePeak,b);mdd=Math.max(mdd,1-value/peak);baseMdd=Math.max(baseMdd,1-b/basePeak);
+   }
+   const endValue=(cash+units*a[end].aClose)/base,b=a[end].aClose/base;
+   return{strategyReturnPct:(endValue-1)*100,holdReturnPct:(b-1)*100,relativePct:(endValue/b-1)*100,maxDrawdownPct:mdd*100,holdMaxDrawdownPct:baseMdd*100,drawdownImprovementPct:(baseMdd-mdd)*100,sales,buys,daysCash,missingOpenDays:skipped};
+  };
+  candidates.push({ddPct:dd*100,confirm,trend,reentry,train:run(60,split-1),test:run(split,a.length-1)});
+ }
+ const ranked=candidates.filter(x=>x.train.sales>=5).sort((x,y)=>y.train.relativePct-x.train.relativePct);
+ const result={ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,splitDate:a[split].date,firstDate:a[60].date,lastDate:a.at(-1).date,assumptions:{sellCostPct:.2425,buyCostPct:.1425,execution:'prior close signal next open',cashYield:0,allocation:'100% hypothetical exposure, not a position recommendation',maxCashSessions:60,selection:'rank by train relative return only; prior V1 holdout already viewed, V2 test is exploratory not pristine',priceBasis:'adjusted rows; total return basis not independently verified',scope:'price-only; no live signals'},candidateCount:candidates.length,trainRanked:ranked.slice(0,10),candidates,generatedAt:new Date().toISOString()};
+ cache.set(key,{at:Date.now(),v:result});return result;
+}
+
 function preopenSnapshotStore(){const x=diskRead(PREOPEN_SNAPSHOT_FILE);return x&&typeof x==='object'?x:{}}
 function getPreopenSnapshot(day=ymdTaipei()){return preopenSnapshotStore()[day]||null}
 function savePreopenSnapshot(snapshot){
@@ -4280,6 +4320,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/constituents'){const code=u.searchParams.get('code')||'0050',date=u.searchParams.get('date')||null;return safeApi(res,'constituents',()=>ETF.includes(code)?constituents(code,date):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-health'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-health',()=>ETF.includes(code)?constituentHealth(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
+ if(u.pathname==='/api/sell-research-v2'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v2',()=>ETF.includes(code)?sellResearchV2(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research',()=>ETF.includes(code)?sellResearch(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/backtest'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'backtest',()=>ETF.includes(code)?backtest(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/trade-performance'){return safeApi(res,'trade-performance',()=>tradePerformance(u.searchParams.get('code'),u.searchParams.get('entryDate'),u.searchParams.get('entryPrice'),u.searchParams.get('layer2Low'),u.searchParams.get('layer3Low'),u.searchParams.get('layer1High')))}
