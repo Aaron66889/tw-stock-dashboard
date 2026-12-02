@@ -3090,7 +3090,7 @@ async function sellResearchV5(code){
 
 async function sellTradeReplay(){
  const code='0050',saleDate='2026-11-23',shares=770,proceeds=66076,h=await officialHistory(code),v=h.validation;
- if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,status:'HISTORY_NOT_VALIDATED'};
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,status:'HISTORY_NOT_VALIDATED',diagnostics:{historyReady:h.ready??null,priceHistoryPass:v?.priceHistoryPass??null,backtestPrecisionPass:v?.backtestPrecisionPass??null,dividendCoveragePass:v?.dividendCoveragePass??null,adjustmentAnomalies:h.adjustmentAnomalies??[],source:h.source??null,rows:h.rows?.length??0,validation:v??null}};
  let market;try{market=await taiexLongHistory()}catch(e){return{ok:true,ready:false,status:'MARKET_HISTORY_UNAVAILABLE',reason:e.message}}
  const a=adjustedRows(h.rows).sort((x,y)=>x.date.localeCompare(y.date)),m=market.rows,mm=new Map(),idx=a.findIndex(x=>x.date===saleDate);
  if(idx<61)return{ok:true,ready:false,status:'SALE_DATE_NOT_AVAILABLE'};
