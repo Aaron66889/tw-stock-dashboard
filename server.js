@@ -3041,6 +3041,29 @@ async function sellResearchV3(code){
  const result={ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,candidateCount:candidates.length,splitDate:a[split].date,assumptions:{execution:'prior close next open',sellCostPct:.2425,buyCostPct:.1425,allocation:'fraction of shares at each exit; remaining shares held',volatility:'20-session close-to-close RMS, not ATR',walkForward:'expanding training, annual reset to fully invested, no carry between folds; exploratory historical data',priceBasis:'adjusted rows; total return not independently verified',scope:'no live signal or holdings mutation'},candidates,folds,generatedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),v:result});return result;
 }
 
+async function sellResearchV4(code){
+ const h=await officialHistory(code),v=h.validation;
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED'};
+ const a=adjustedRows(h.rows).slice().sort((x,y)=>x.date.localeCompare(y.date));
+ if(a.length<260)return{ok:true,ready:false,code,status:'INSUFFICIENT_HISTORY'};
+ const key='sell-research:v4:'+code+':'+a.at(-1).date+':'+a.length,old=cache.get(key);if(old&&Date.now()-old.at<3600000)return old.v;
+ let e12=a[0].aClose,e26=e12,macSignal=0,atr=0,plus=0,minus=0,adx=0,gain=0,loss=0,streak=0;
+ const f=a.map((x,i)=>{if(!i)return null;const p=a[i-1],c=x.aClose,d=c-p.aClose,valid=[x.aHigh,x.aLow,p.aHigh,p.aLow].every(z=>Number.isFinite(z)&&z>0)&&x.aHigh>=x.aLow&&p.aHigh>=p.aLow;
+ e12+=(c-e12)*2/13;e26+=(c-e26)*2/27;const mac=e12-e26;macSignal+=(mac-macSignal)*2/10;gain=(gain*13+Math.max(d,0))/14;loss=(loss*13+Math.max(-d,0))/14;
+ if(valid){const tr=Math.max(x.aHigh-x.aLow,Math.abs(x.aHigh-p.aClose),Math.abs(x.aLow-p.aClose)),up=x.aHigh-p.aHigh,dn=p.aLow-x.aLow;atr=(atr*13+tr)/14;plus=(plus*13+(up>dn&&up>0?up:0))/14;minus=(minus*13+(dn>up&&dn>0?dn:0))/14;adx=(adx*13+(plus+minus>0?100*Math.abs(plus-minus)/(plus+minus):0))/14;streak++}else{streak=0;atr=plus=minus=adx=0}
+ if(i<120)return null;const ma=w=>a.slice(i-w+1,i+1).reduce((s,z)=>s+z.aClose,0)/w,m20=ma(20),m60=ma(60),high=Math.max(...a.slice(i-19,i+1).map(z=>z.aClose)),vols=a.slice(i-20,i).map(z=>z.volume),volOK=vols.every(z=>Number.isFinite(z)&&z>0)&&Number.isFinite(x.volume)&&x.volume>0;
+ return{c,m20,m60,dd:1-c/high,atr:streak>=60?atr/c:null,adx:streak>=60?adx:null,bear:minus>plus,rsi:loss>0?100-100/(1+gain/loss):gain>0?100:50,hist:mac-macSignal,volumeRatio:volOK?x.volume/(vols.reduce((s,z)=>s+z,0)/20):null,d:d/p.aClose};});
+ const configs=[];for(const fraction of [.1,.2,.3,.5])for(const signal of ['atrTrend','adxTrend','momentum','volumeTrend','combined'])for(const reentry of ['ma20','trendRecovery'])configs.push({fraction,signal,reentry});
+ const risk=(z,p,cfg)=>{if(!z||!p)return false;const atr=z.atr!=null&&z.dd>=Math.max(.05,3*z.atr)&&z.c<z.m60,adx=z.adx!=null&&z.adx>=25&&z.bear&&z.c<z.m60&&z.dd>=.05,momentum=p.rsi>=65&&z.rsi<p.rsi&&z.hist<p.hist&&z.d<=-.015,volume=z.volumeRatio!=null&&z.volumeRatio>=1.5&&z.d<=-.02&&z.c<z.m60;return cfg.signal==='atrTrend'?atr:cfg.signal==='adxTrend'?adx:cfg.signal==='momentum'?momentum:cfg.signal==='volumeTrend'?volume:[atr,adx,momentum,volume].filter(Boolean).length>=2};
+ const run=(cfg,start,end)=>{let units=1,cash=0,exit=-1,armed=true,peak=1,mdd=0,bpeak=1,bmdd=0,sales=0,buys=0,exposure=0,missing=0;const base=a[start].aClose;
+ for(let i=start+1;i<=end;i++){const z=f[i-1],p=f[i-2],o=a[i].aOpen,on=risk(z,p,cfg);if(!on)armed=true;if(z&&o>0){if(exit<0&&on&&armed){const sold=units*cfg.fraction;units-=sold;cash=sold*o*(1-.002425);exit=i;armed=false;sales++}else if(exit>=0&&((cfg.reentry==='ma20'?z.c>z.m20:z.c>z.m20&&z.hist>0&&!on)||i-exit>=60)){units+=cash/(o*1.001425);cash=0;exit=-1;buys++;armed=!on}}else if(!(o>0))missing++;
+ const stock=units*a[i].aClose,val=(cash+stock)/base,b=a[i].aClose/base;exposure+=stock/(cash+stock);peak=Math.max(peak,val);bpeak=Math.max(bpeak,b);mdd=Math.max(mdd,1-val/peak);bmdd=Math.max(bmdd,1-b/bpeak)}
+ const weight=exposure/(end-start),val=(cash+units*a[end].aClose)/base,b=a[end].aClose/base;let fp=1,fm=0;for(let i=start+1;i<=end;i++){const q=1-weight+weight*a[i].aClose/base;fp=Math.max(fp,q);fm=Math.max(fm,1-q/fp)}const fixed=1-weight+weight*b;
+ return{strategyReturnPct:(val-1)*100,holdReturnPct:(b-1)*100,relativePct:(val/b-1)*100,maxDrawdownPct:mdd*100,holdMaxDrawdownPct:bmdd*100,averageExposurePct:weight*100,fixedInitialExposureReturnPct:(fixed-1)*100,fixedInitialExposureMaxDrawdownPct:fm*100,relativeToFixedPct:(val/fixed-1)*100,sales,buys,missingOpenDays:missing}};
+ const split=Math.floor(a.length*.7),candidates=configs.map(cfg=>({...cfg,train:run(cfg,120,split-1),test:run(cfg,split,a.length-1),continuous:run(cfg,120,a.length-1)}));
+ const result={ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,splitDate:a[split].date,candidateCount:candidates.length,coverage:{atrAdxDays:f.filter(z=>z?.atr!=null).length,volumeDays:f.filter(z=>z?.volumeRatio!=null).length,featureDays:f.filter(Boolean).length},assumptions:{execution:'prior close next open',sellCostPct:.2425,buyCostPct:.1425,benchmark:'static initial stock weight equal to realized average strategy exposure, cash zero yield; retrospective diagnostic, not constant-weight rebalanced',indicators:'Wilder-style ATR ADX RSI with warmup, EMA MACD; RSI reversal not divergence',scope:'ETF OHLCV only; no market index or constituent history; exploratory reused history; adjusted total return not independently verified'},candidates,generatedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),v:result});return result;
+}
+
 function preopenSnapshotStore(){const x=diskRead(PREOPEN_SNAPSHOT_FILE);return x&&typeof x==='object'?x:{}}
 function getPreopenSnapshot(day=ymdTaipei()){return preopenSnapshotStore()[day]||null}
 function savePreopenSnapshot(snapshot){
@@ -4342,6 +4365,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/constituents'){const code=u.searchParams.get('code')||'0050',date=u.searchParams.get('date')||null;return safeApi(res,'constituents',()=>ETF.includes(code)?constituents(code,date):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-health'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-health',()=>ETF.includes(code)?constituentHealth(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
+ if(u.pathname==='/api/sell-research-v4'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v4',()=>ETF.includes(code)?sellResearchV4(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v3'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v3',()=>ETF.includes(code)?sellResearchV3(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v2'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v2',()=>ETF.includes(code)?sellResearchV2(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research',()=>ETF.includes(code)?sellResearch(code):Promise.resolve({ok:false,error:'unsupported code'}))}
