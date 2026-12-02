@@ -3019,6 +3019,28 @@ async function sellResearchV2(code){
  cache.set(key,{at:Date.now(),v:result});return result;
 }
 
+// V3 research only: partial exposure, close-based volatility, annual walk-forward.
+async function sellResearchV3(code){
+ const h=await officialHistory(code),v=h.validation;
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED'};
+ const a=adjustedRows(h.rows).slice().sort((x,y)=>x.date.localeCompare(y.date));
+ if(a.length<260||a.some(x=>!(x.aClose>0)))return{ok:true,ready:false,code,status:'INVALID_HISTORY'};
+ const key='sell-research:v3:'+code+':'+a.at(-1).date+':'+a.length,old=cache.get(key);if(old&&Date.now()-old.at<3600000)return old.v;
+ const ma=(i,w)=>a.slice(i-w+1,i+1).reduce((s,x)=>s+x.aClose,0)/w;
+ const f=a.map((x,i)=>{if(i<65)return null;const c=x.aClose,m20=ma(i,20),m60=ma(i,60),vol=Math.sqrt(a.slice(i-19,i+1).reduce((s,z,j)=>s+Math.log(z.aClose/a[i-20+j].aClose)**2,0)/20);return{c,m20,m60,vol,dd:c/Math.max(...a.slice(i-19,i+1).map(z=>z.aClose))-1,down:m20<ma(i-5,20),overheat:a[i-1].aClose/ma(i-1,20)>=1.06&&c/a[i-1].aClose<=.98}});
+ const configs=[];for(const fraction of [.1,.2,.3,.5,1])for(const signal of ['dd5','dd8','volatility','overheat'])for(const reentry of ['ma20','bounce5'])configs.push({fraction,signal,reentry});
+ const run=(cfg,start,end)=>{let units=1,cash=0,exit=-1,low=Infinity,peak=1,bpeak=1,mdd=0,bmdd=0,sales=0,buys=0,missing=0;const base=a[start].aClose;
+ for(let i=start+1;i<=end;i++){const z=f[i-1],o=a[i].aOpen;if(z&&o>0){if(exit<0){const risk=cfg.signal==='overheat'?z.overheat:cfg.signal==='volatility'?z.dd<=-Math.max(.05,3*z.vol)&&z.c<z.m60&&z.down:z.dd<=-(cfg.signal==='dd5'?.05:.08)&&z.c<z.m60&&z.down;if(risk){const sold=units*cfg.fraction;units-=sold;cash=sold*o*(1-.002425);exit=i;low=o;sales++}}else{low=Math.min(low,z.c);const recover=cfg.reentry==='ma20'?z.c>z.m20:z.c>=low*1.05;if(recover||i-exit>=60){units+=cash/(o*1.001425);cash=0;exit=-1;buys++}}}else if(!(o>0))missing++;
+ const val=(cash+units*a[i].aClose)/base,b=a[i].aClose/base;peak=Math.max(peak,val);bpeak=Math.max(bpeak,b);mdd=Math.max(mdd,1-val/peak);bmdd=Math.max(bmdd,1-b/bpeak)}
+ const val=(cash+units*a[end].aClose)/base,b=a[end].aClose/base;return{strategyReturnPct:(val-1)*100,holdReturnPct:(b-1)*100,relativePct:(val/b-1)*100,maxDrawdownPct:mdd*100,holdMaxDrawdownPct:bmdd*100,drawdownImprovementPct:(bmdd-mdd)*100,sales,buys,missingOpenDays:missing}};
+ const split=Math.floor(a.length*.7),candidates=configs.map(cfg=>({...cfg,train:run(cfg,65,split-1),test:run(cfg,split,a.length-1)}));
+ const years=[...new Set(a.slice(66).map(x=>x.date.slice(0,4)))],folds=[];
+ for(const year of years){const start=a.findIndex(x=>x.date.startsWith(year)),end=a.findLastIndex(x=>x.date.startsWith(year));if(start<65+252*3||end-start<100)continue;
+ const ranked=configs.map(cfg=>({cfg,train:run(cfg,65,start-1)})).filter(x=>x.train.sales>=5&&x.train.drawdownImprovementPct>0).sort((x,y)=>y.train.relativePct-x.train.relativePct);
+ const pick=ranked[0];folds.push({year,partialYear:end===a.length-1,selected:pick?.cfg||null,train:pick?.train||null,test:pick?run(pick.cfg,start-1,end):run({fraction:0,signal:'dd8',reentry:'ma20'},start-1,end)});}
+ const result={ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,candidateCount:candidates.length,splitDate:a[split].date,assumptions:{execution:'prior close next open',sellCostPct:.2425,buyCostPct:.1425,allocation:'fraction of shares at each exit; remaining shares held',volatility:'20-session close-to-close RMS, not ATR',walkForward:'expanding training, annual reset to fully invested, no carry between folds; exploratory historical data',priceBasis:'adjusted rows; total return not independently verified',scope:'no live signal or holdings mutation'},candidates,folds,generatedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),v:result});return result;
+}
+
 function preopenSnapshotStore(){const x=diskRead(PREOPEN_SNAPSHOT_FILE);return x&&typeof x==='object'?x:{}}
 function getPreopenSnapshot(day=ymdTaipei()){return preopenSnapshotStore()[day]||null}
 function savePreopenSnapshot(snapshot){
@@ -4320,6 +4342,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/constituents'){const code=u.searchParams.get('code')||'0050',date=u.searchParams.get('date')||null;return safeApi(res,'constituents',()=>ETF.includes(code)?constituents(code,date):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-health'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-health',()=>ETF.includes(code)?constituentHealth(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
+ if(u.pathname==='/api/sell-research-v3'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v3',()=>ETF.includes(code)?sellResearchV3(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v2'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v2',()=>ETF.includes(code)?sellResearchV2(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research',()=>ETF.includes(code)?sellResearch(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/backtest'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'backtest',()=>ETF.includes(code)?backtest(code):Promise.resolve({ok:false,error:'unsupported code'}))}
