@@ -3118,6 +3118,18 @@ async function replayYahooRecent(code,cut){
  const sm=new Map(stocks.map(x=>[x.date,x])),mm=new Map(market.map(x=>[x.date,x]));
  for(const x of market){const z=sm.get(x.date);if(!z||!(z.volume>0)||!(z.open>0))await repair(code+'.TW',x.date,true,stocks)}
  for(const x of stocks.slice()){if(!mm.has(x.date))await repair('^TWII',x.date,false,market)}
+ for(const [symbol,rows,isStock,other] of [[code,stocks,true,market],['TAIEX',market,false,stocks]]){
+  const gaps=other.filter(x=>!rows.some(z=>z.date===x.date&&z.close>0&&(!isStock||(z.open>0&&z.volume>0)))).map(x=>x.date);
+  if(!gaps.length)continue;
+  try{
+   const url='https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id='+encodeURIComponent(symbol)+'&start_date='+gaps.slice().sort()[0]+'&end_date='+gaps.slice().sort().at(-1);
+   const d=await getJSONQuick(url,{},12000);if(d?.status!==200||!Array.isArray(d.data))throw Error('FinMind response unavailable');
+   for(const day of gaps){const x=d.data.find(z=>z.date===day&&String(z.stock_id)===symbol),bar=x?{date:day,open:Number(x.open),close:Number(x.close),volume:Number(x.Trading_Volume)}:null;
+    if(!bar||!(bar.close>0)||(isStock&&(!(bar.open>0)||!(bar.volume>0)))){attempts.push({symbol,day,source:'FinMind TaiwanStockPrice',status:'NO_VALID_BAR'});continue}
+    const i=rows.findIndex(z=>z.date===day);if(i>=0)rows[i]=bar;else rows.push(bar);repairs.push({symbol,day,source:'FinMind TaiwanStockPrice',bar});
+   }
+  }catch(e){attempts.push({symbol,days:gaps,source:'FinMind TaiwanStockPrice',status:e.message})}
+ }
  stocks.sort((a,b)=>a.date.localeCompare(b.date));market.sort((a,b)=>a.date.localeCompare(b.date));return{stocks,market,repairs,attempts};
 }
 
