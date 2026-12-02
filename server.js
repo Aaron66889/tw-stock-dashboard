@@ -3137,6 +3137,32 @@ async function sellResearchV7(code){
  const regimeCounts={};for(const z of f){if(z?.m)regimeCounts[z.m.regime]=(regimeCounts[z.m.regime]||0)+1} const result={regimeCounts,latestMarket:f.at(-1)?.m??null,ok:true,ready:true,code,status:'RESEARCH_ONLY',source:h.source,marketSource:market.source,coverage,splitDate:a[split].date,candidateCount:candidates.length,assumptions:{execution:'prior close next open',sellCostPct:.2425,buyCostPct:.1425,benchmark:'daily constant weight, frictionless, 90/95/98% plus retrospective matched exposure',forward:'cash sale proceeds versus holding sold units to session close, ignores actual reentry',stress:'market 20-session drawdown >=5% at signal; not independent crisis episode backtest',scope:'exploratory reused history; total return and split volume basis not independently verified; no live signals',regimeMode:'baseline matches V6 subset; panicGuard sells only BEAR; regimeRecovery additionally requires market rebound confirmation for fast and slow reentry; thresholds exploratory',guard:'skip sale below MA20 by more than guard; zero disables',fast:'prior close daily gain >=3% or above MA20',staged:'half cash on fast rebound below MA20, remainder above MA20 or 60-session timeout'},candidates,generatedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),v:result});return result;
 }
 
+async function sellResearchV17(code){
+ const h=await officialHistory(code),v=h.validation;
+ if(!h.ready||!v?.priceHistoryPass||!v?.backtestPrecisionPass||!v?.dividendCoveragePass||h.adjustmentAnomalies?.length)return{ok:true,ready:false,code,status:'HISTORY_NOT_VALIDATED'};
+ const a=adjustedRows(h.rows).slice().sort((x,y)=>x.date.localeCompare(y.date));if(a.length<300)return{ok:true,ready:false,code,status:'INSUFFICIENT_HISTORY'};
+ const market=await taiexLongHistory(),m=market.rows,sm=new Map(a.map(x=>[x.date,x])),mm=new Map(m.map(x=>[x.date,x]));
+ const first=a[0].date,last=a.at(-1).date,issues=new Map();
+ function flag(day,type){if(!issues.has(day))issues.set(day,[]);issues.get(day).push(type)}
+ for(const x of a){if(!mm.has(x.date))flag(x.date,'MARKET_MISSING');if(!(x.volume>0))flag(x.date,'VOLUME_INVALID');if(!(x.aOpen>0))flag(x.date,'OPEN_INVALID');if(!(x.aClose>0))flag(x.date,'CLOSE_INVALID')}
+ for(const x of m)if(x.date>=first&&x.date<=last&&!sm.has(x.date))flag(x.date,'ETF_MISSING');
+ const duplicates=a.filter((x,i)=>i&&x.date===a[i-1].date).map(x=>x.date);for(const d of duplicates)flag(d,'DUPLICATE');
+ const dates=[...issues.keys()].sort(),months=[...new Set(dates.map(d=>d.slice(0,7)))],checks=[],sources=[];
+ // Bound upstream requests; audit only, never overwrite production history.
+ const selected=months.slice(-12);
+ for(let i=0;i<selected.length;i+=3)await Promise.all(selected.slice(i,i+3).map(async month=>{
+ const start=month+'-01',end=month+'-31';
+ for(const [symbol,kind] of [[code,'ETF'],['TAIEX','MARKET']]){
+ try{const d=await getJSONQuick('https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id='+encodeURIComponent(symbol)+'&start_date='+start+'&end_date='+end,{},10000);
+ if(d?.status!==200||!Array.isArray(d.data))throw Error('source unavailable');
+ sources.push({month,kind,status:'RETURNED',rows:d.data.length});
+ for(const day of dates.filter(x=>x.startsWith(month))){const z=d.data.find(x=>x.date===day&&String(x.stock_id)===symbol);checks.push({day,kind,status:z&&Number(z.close)>0?'BAR_FOUND':'NO_BAR_RETURNED',bar:z?{open:Number(z.open),close:Number(z.close),volume:Number(z.Trading_Volume)}:null})}
+ }catch(e){sources.push({month,kind,status:'UNAVAILABLE',reason:e.message})}
+ }
+ }));
+ const findings=dates.map(day=>({day,issues:issues.get(day),existingETF:sm.has(day)?{adjustedOpen:sm.get(day).aOpen,adjustedClose:sm.get(day).aClose,volume:sm.get(day).volume}:null,existingMarket:mm.get(day)?.close??null,evidence:checks.filter(x=>x.day===day),resolution:'UNRESOLVED'}));
+ return{ok:true,ready:true,code,status:'AUDIT_ONLY',productionSellGate:false,gateReasons:['OFFICIAL_CALENDAR_NOT_VERIFIED','ADJUSTMENT_AND_VOLUME_SCALE_NOT_VERIFIED','NO_INDEPENDENT_MODEL_VALIDATION',...(dates.length?['UNRESOLVED_HISTORY_ISSUES']:[])],stockRows:a.length,marketRows:m.length,first,last,marketLast:m.at(-1)?.date,issueDays:dates.length,findings,sources,uncheckedMonths:months.filter(x=>!selected.includes(x)),notes:['FinMind bars are candidate evidence only; absent bars do not prove closure.','Raw source prices cannot be inserted into adjusted history without factor validation.','No history, holdings or trading model writes.']};
+}
 async function sellResearchV16(code){
  if(!ETF.includes(code))return{ok:false,error:'unsupported code'};
  const h=await officialHistory(code),v=h.validation;
@@ -4768,6 +4794,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/sell-research-v5'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v5',()=>ETF.includes(code)?sellResearchV5(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v6'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v6',()=>ETF.includes(code)?sellResearchV6(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v7'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v7',()=>ETF.includes(code)?sellResearchV7(code):Promise.resolve({ok:false,error:'unsupported code'}))}
+ if(u.pathname==='/api/sell-research-v17'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v17',()=>ETF.includes(code)?sellResearchV17(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v16'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v16',()=>ETF.includes(code)?sellResearchV16(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v15'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v15',()=>ETF.includes(code)?sellResearchV15(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v14'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v14',()=>ETF.includes(code)?sellResearchV14(code):Promise.resolve({ok:false,error:'unsupported code'}))}
