@@ -407,11 +407,14 @@ function storeVerifiedEtfOpen(code,day,price,source){
 }
 const ETF_QUOTE_LAST_GOOD={};
 const MARKET_LAST_GOOD={data:null,at:0,day:null};
+function validSessionRange(q){return Number(q?.low)>0&&Number(q?.high)>=Number(q.low)&&Number(q.last)>=Number(q.low)&&Number(q.last)<=Number(q.high)&&(!(Number(q.open)>0)||(Number(q.open)>=Number(q.low)&&Number(q.open)<=Number(q.high)))}
+function sanitizeSessionRange(q){if(q&&!validSessionRange(q)){q.high=null;q.low=null;q.rangeVerified=false}else if(q)q.rangeVerified=true;return q}
 function etfQuoteComplete(q,openRequired=twAfterCashOpenNow()){return Number(q?.last)>0&&Number(q?.prevClose)>0&&(!openRequired||(Number(q?.open)>0&&q?.openVerified===true))}
 async function liveStable(extra=[]){
  let d=null,err=null;
  try{d=await live(extra)}catch(e){err=e}
  const now=Date.now(),day=ymdTaipei(),openRequired=twMarketOpenNow();
+ if(d){sanitizeSessionRange(d.market);sanitizeSessionRange(d.tsmc);}
  const usable=!!(d?.market?.last>0&&d?.fetchedAt&&(!openRequired||d.realtime!==false));
  if(usable){MARKET_LAST_GOOD.data=d;MARKET_LAST_GOOD.at=now;MARKET_LAST_GOOD.day=day;return d}
  if(MARKET_LAST_GOOD.data&&MARKET_LAST_GOOD.day===day&&now-MARKET_LAST_GOOD.at<=90000){
@@ -492,7 +495,7 @@ function preferYahooTwEtfQuote(quotes,code,y,today){
   low:Number(y.low)>0?y.low:base.low,
   volume:Number(y.volume)>0?y.volume:base.volume,
   source:'Yahoo台灣股市JSON（報價時間驗證）',realtime:true,
-  serverFetchedAt:y.time,
+  serverFetchedAt:new Date().toISOString(),
   quoteTimeVerified:true,quoteAgeMs:y.quoteAgeMs
  };
  return true;
@@ -575,7 +578,7 @@ async function liveEtf4Fetch(){
  // Fill ONLY missing session fields from the already-existing Yahoo 1m/meta path.
  // Never overwrite a valid live last price.
  if(openRequiredToday){
-  const needOpen=ETF.filter(c=>quotes[c]?.last>0&&!quotes[c]?.openVerified);
+  const needOpen=ETF.filter(c=>quotes[c]?.last>0&&(!quotes[c]?.openVerified||!validSessionRange(quotes[c])));
   if(needOpen.length){
    try{
     const ys=await Promise.all(needOpen.map(async c=>[
@@ -585,11 +588,10 @@ async function liveEtf4Fetch(){
     for(const [c,y] of ys){
      if(!y||!(Number(y.open)>0)||!quotes[c]||!Number.isFinite(Date.parse(y.time||''))||ymdTaipei(new Date(y.time))!==today)continue;
      const z=quotes[c];
-     z.open=Number(y.open);
-     if(!(Number(z.high)>0)&&Number(y.high)>0)z.high=Number(y.high);
-     if(!(Number(z.low)>0)&&Number(y.low)>0)z.low=Number(y.low);
+     if(!z.openVerified)z.open=Number(y.open);
+     if(validSessionRange({...z,high:y.high,low:y.low})){z.high=Number(y.high);z.low=Number(y.low);z.rangeSource='Yahoo Finance 1m/meta';}
      if(!(Number(z.prevClose)>0)&&Number(y.prevClose)>0)z.prevClose=Number(y.prevClose);
-     z.openSource='Yahoo Finance 1m/meta（當日時間核對）';z.openVerified=true;
+     if(!z.openVerified){z.openSource='Yahoo Finance 1m/meta（當日時間核對）';z.openVerified=true;}
      z.source=(z.source||'ETF live')+'＋Yahoo開盤補全';
     }
    }catch(e){errors.push('Yahoo ETF open fill: '+(e.message||String(e)))}
@@ -599,6 +601,7 @@ async function liveEtf4Fetch(){
  const corpRefs=await corpRefPromise;
  if(!corpRefs)errors.push('TWSE TWT49U: timeout');else if(!corpRefs.ok&&corpRefs.error)errors.push('TWSE TWT49U: '+corpRefs.error);
  applyEtfEffectiveReferences(quotes,corpRefs,errors);
+ for(const c of ETF)sanitizeSessionRange(quotes[c]);
  const openRequired=openRequiredToday,now=Date.now();
  // Save each complete quote after the effective reference has been applied, so the 90s last-good path cannot resurrect an unadjusted ex-dividend previous close. A single transport wobble may reuse only the same-day quote for <=90 seconds.
  for(const c of ETF){
@@ -621,6 +624,7 @@ async function liveEtf4Fetch(){
    if(!(z.serverFetchedAt&&Number(z.last)>0))z.serverFetchedAt=q.serverFetchedAt;
   }
  }
+ for(const c of ETF)sanitizeSessionRange(quotes[c]);
  const incomplete=ETF.filter(c=>!etfQuoteComplete(quotes[c],openRequired));
  const corporateActions=Object.fromEntries(ETF.filter(c=>quotes[c]?.corporateActionAdjusted||quotes[c]?.corporateActionReferenceMissing).map(c=>[c,{adjusted:!!quotes[c]?.corporateActionAdjusted,reliable:quotes[c]?.referenceReliable!==false,rawPrevClose:quotes[c]?.rawPrevClose??null,effectivePrevClose:quotes[c]?.effectivePrevClose??null,referenceSource:quotes[c]?.referenceSource||null,event:quotes[c]?.corporateAction||null}]));
  if(now-ETF_PRICE_SOURCE_LOG_AT>60000){
@@ -2679,8 +2683,8 @@ async function buyModel(){
  const marketFieldsOk=!!(ld?.market?.last>0&&(!openRequired||ld.realtime!==false));
  const marketFresh=marketFieldsOk&&Number.isFinite(marketAgeMs)&&marketAgeMs<90000;
  const quoteStatus=Object.fromEntries(ETF.map(c=>{const q=etfLd?.quotes?.[c]||{},qat=Date.parse(q.serverFetchedAt||etfLd?.fetchedAt||0),ageMs=qat?Date.now()-qat:Infinity;
-  const fieldsOk=Number(q.last)>0&&Number(q.prevClose)>0&&(!openRequired||(Number(q.open)>0&&q.openVerified===true)),ok=fieldsOk&&ageMs<90000;
-  return[c,{ok,fieldsOk,ageMs:Number.isFinite(ageMs)?ageMs:null,last:Number(q.last)||null,prevClose:Number(q.prevClose)||null,rawPrevClose:Number(q.rawPrevClose)||null,effectivePrevClose:Number(q.effectivePrevClose)||null,referenceSource:q.referenceSource||null,referenceReliable:q.referenceReliable!==false,corporateActionAdjusted:!!q.corporateActionAdjusted,corporateActionReferenceMissing:!!q.corporateActionReferenceMissing,corporateAction:q.corporateAction||null,open:Number(q.open)||null,openSource:q.openSource||null,openVerified:q.openVerified===true,source:q.source||null,lastGoodFallback:!!q.lastGoodFallback}]}));
+  const fieldsOk=Number(q.last)>0&&Number(q.prevClose)>0&&(!openRequired||(Number(q.open)>0&&q.openVerified===true)),ok=fieldsOk&&ageMs>=0&&ageMs<90000;
+  return[c,{ok,fieldsOk,rangeVerified:q.rangeVerified===true,providerAgeMs:q.time?Date.now()-Date.parse(q.time):null,ageMs:Number.isFinite(ageMs)?ageMs:null,last:Number(q.last)||null,prevClose:Number(q.prevClose)||null,rawPrevClose:Number(q.rawPrevClose)||null,effectivePrevClose:Number(q.effectivePrevClose)||null,referenceSource:q.referenceSource||null,referenceReliable:q.referenceReliable!==false,corporateActionAdjusted:!!q.corporateActionAdjusted,corporateActionReferenceMissing:!!q.corporateActionReferenceMissing,corporateAction:q.corporateAction||null,open:Number(q.open)||null,openSource:q.openSource||null,openVerified:q.openVerified===true,source:q.source||null,lastGoodFallback:!!q.lastGoodFallback}]}));
  const etfQuotesOk=ETF.every(c=>quoteStatus[c].ok);
  const etfFresh=etfQuotesOk;
  const fresh=marketFresh&&etfFresh;
