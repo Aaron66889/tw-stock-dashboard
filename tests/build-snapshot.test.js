@@ -1,0 +1,11 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {buildSnapshot}=require('../research/build-snapshot.cjs');
+function fixture(){
+ const market=Array.from({length:1000},(_,i)=>({date:new Date(Date.UTC(2010,0,1+i)).toISOString().slice(0,10),close:8000+i}));
+ return [{code:'0050',ready:true,normalizationVersion:'scale-v2',validation:{backtestReadyPass:true,priceHistoryPass:true,backtestPrecisionPass:true,dividendCoveragePass:true},adjustmentAnomalies:[],rows:market.slice(-320).map(x=>({date:x.date,open:100,high:104,low:96,close:102,adjclose:51,volume:1000}))},{ok:true,rows:market}];
+}
+test('matches server adjustment without mutating input',()=>{const [h,m]=fixture(),s=buildSnapshot(h,m);assert.equal(s.history.rows[0].aOpen,50);assert.equal(s.history.rows[0].aClose,51);assert.equal(s.manifest.coverage,1);assert.equal(h.rows[0].aOpen,undefined);});
+test('rejects invalid history flags and anomalies',()=>{const [h,m]=fixture();h.validation.dividendCoveragePass=false;assert.throws(()=>buildSnapshot(h,m));h.validation.dividendCoveragePass=true;h.adjustmentAnomalies.push({date:'2012-01-01'});assert.throws(()=>buildSnapshot(h,m));});
+test('rejects duplicate dates and inadequate overlap',()=>{const [h,m]=fixture();h.rows[1].date=h.rows[0].date;assert.throws(()=>buildSnapshot(h,m));const [a,b]=fixture();b.rows=b.rows.map((x,i)=>({...x,date:new Date(Date.UTC(2000,0,1+i)).toISOString().slice(0,10)}));assert.throws(()=>buildSnapshot(a,b));});
+test('CLI hashes inputs and refuses overwrite',()=>{const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'snapshot-'));try{const [h,m]=fixture(),hp=path.join(dir,'h.json'),mp=path.join(dir,'m.json'),out=path.join(dir,'out.json');fs.writeFileSync(hp,JSON.stringify(h));fs.writeFileSync(mp,JSON.stringify(m));const run=()=>spawnSync(process.execPath,[path.resolve(__dirname,'../research/build-snapshot.cjs'),hp,mp,out],{encoding:'utf8'});const first=run();assert.equal(first.status,0,first.stderr);const before=fs.readFileSync(out,'utf8');assert.match(JSON.parse(before).manifest.inputSha256.history,/^[a-f0-9]{64}$/);assert.equal(run().status,1);assert.equal(fs.readFileSync(out,'utf8'),before);}finally{fs.rmSync(dir,{recursive:true,force:true});}});
