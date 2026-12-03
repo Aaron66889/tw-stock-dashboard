@@ -6,6 +6,7 @@ on:
       - research/collect-public-history.cjs
       - .github/workflows/research-public-history.yml
       - research/audit-public-history.cjs
+      - research/collect-official-checks.cjs
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +14,7 @@ jobs:
   collect:
     if: github.ref == 'refs/heads/research-isolation-20261203'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,10 +23,12 @@ jobs:
       - run: node --check research/collect-public-history.cjs
       - run: node research/collect-public-history.cjs public-sample.json
       - run: node research/audit-public-history.cjs public-sample.json public-audit.json
+      - run: node research/collect-official-checks.cjs official-checks.json
       - uses: actions/upload-artifact@v4
         with:
           name: unvalidated-public-history
           path: |
             public-sample.json
             public-audit.json
+            official-checks.json
           retention-days: 7
