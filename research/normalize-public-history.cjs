@@ -14,12 +14,14 @@ function normalize(d,o){
  const scale=ratios[Math.floor(ratios.length/2)];scales.push({month:r.month,scale,count:ratios.length});
  for(const x of rows){const date=iso(x[0]);if(date<'2010-01-04'||date>=d.cutoffExclusive)continue;const y=stock.get(date);if(!y||!positive(y.close)||!positive(y.volume)||!positive(y.open)||!positive(y.high)||!positive(y.low)||y.high<Math.max(y.open,y.close)||y.low>Math.min(y.open,y.close)){
  const expected=date<'2025-06-11'?.25:1;
- if(ratios.length<3||!positive(scale)||Math.abs(scale/expected-1)>.002){unresolved.push({date,reason:'PRICE_SCALE_UNVERIFIED'});continue;}
- const close=num(x[6])*expected;
- stock.set(date,{...y,date,open:num(x[3])*expected,high:num(x[4])*expected,low:num(x[5])*expected,close,volume:num(x[1])/expected,adjclose:positive(y?.adjclose)&&positive(y?.close)&&Math.abs(y.close/close-1)<.002?y.adjclose:null,source:'TWSE_REPAIR',volumeBasis:'post-split equivalent; provisional'});
- changes.push({date,type:'stock-OHLCV',scale:expected});
+ const sourceScale=date<'2014-01-01'?1:expected;
+ if(ratios.length<3||!positive(scale)||Math.abs(scale/sourceScale-1)>.002){unresolved.push({date,reason:'PRICE_SCALE_UNVERIFIED'});continue;}
+ const close=num(x[6])*sourceScale;
+ stock.set(date,{...y,date,open:num(x[3])*sourceScale,high:num(x[4])*sourceScale,low:num(x[5])*sourceScale,close,volume:num(x[1])/expected,adjclose:positive(y?.adjclose)&&positive(y?.close)&&Math.abs(y.close/close-1)<.002?y.adjclose:null,source:'TWSE_REPAIR',volumeBasis:'post-split equivalent; provisional'});
+ changes.push({date,type:'stock-OHLCV',scale:sourceScale});
  }}
  }
+ for(const x of stock.values()){if(x.date>='2010-01-04'&&x.date<'2014-01-01'){for(const k of ['open','high','low','close','adjclose'])if(positive(x[k]))x[k]*=.25;x.priceScaleApplied=.25;}}
  const rows=[...stock.values()].filter(x=>x.date>='2010-01-04'&&x.date<d.cutoffExclusive).sort((a,b)=>a.date.localeCompare(b.date));
  for(const x of rows){if(!positive(x.close)||!positive(x.adjclose)||!positive(x.volume)||!positive(market.get(x.date)?.close))unresolved.push({date:x.date,reason:'REQUIRES_REVIEW'});}
  return {status:'PROVISIONAL_REPAIR_ONLY',productionSellGate:false,rows,market:[...market.values()].sort((a,b)=>a.date.localeCompare(b.date)),changes,scales,unresolved,validation:{officialCalendarVerified:false,totalReturnVerified:false,volumeScaleVerified:false},note:'No inferred adjusted closes, no automatic deletion of suspect sessions, no backtest authorization.'};
