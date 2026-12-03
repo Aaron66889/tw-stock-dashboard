@@ -17,3 +17,6 @@ jobs:
           node-version: '22'
       - run: node --check research/v21-offline.cjs
       - run: node --test tests/v21-offline.test.js
+
+      - run: node --check research/build-snapshot.cjs
+      - run: node --test tests/build-snapshot.test.js
