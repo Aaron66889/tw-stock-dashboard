@@ -5,6 +5,7 @@ on:
     paths:
       - research/collect-public-history.cjs
       - .github/workflows/research-public-history.yml
+      - research/audit-public-history.cjs
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,8 +21,11 @@ jobs:
           node-version: '22'
       - run: node --check research/collect-public-history.cjs
       - run: node research/collect-public-history.cjs public-sample.json
+      - run: node research/audit-public-history.cjs public-sample.json public-audit.json
       - uses: actions/upload-artifact@v4
         with:
           name: unvalidated-public-history
-          path: public-sample.json
+          path: |
+            public-sample.json
+            public-audit.json
           retention-days: 7
