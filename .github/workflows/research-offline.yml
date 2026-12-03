@@ -23,3 +23,6 @@ jobs:
 
       - run: node --check research/v22-offline.cjs
       - run: node --test tests/v22-offline.test.js
+
+      - run: node --check research/build-official-candidate.cjs
+      - run: node --test tests/build-official-candidate.test.js
