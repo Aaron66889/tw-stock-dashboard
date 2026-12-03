@@ -20,3 +20,6 @@ jobs:
 
       - run: node --check research/build-snapshot.cjs
       - run: node --test tests/build-snapshot.test.js
+
+      - run: node --check research/v22-offline.cjs
+      - run: node --test tests/v22-offline.test.js
