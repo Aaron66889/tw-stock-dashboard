@@ -1,0 +1,24 @@
+name: Research official dividends
+on:
+  push:
+    branches: [research-isolation-20261203]
+    paths: [research/collect-official-dividends.cjs, .github/workflows/research-official-dividends.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/research-isolation-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node research/collect-official-dividends.cjs official-dividends.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-dividends
+          path: official-dividends.json
+          retention-days: 7
