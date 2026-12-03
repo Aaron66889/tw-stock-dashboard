@@ -11,7 +11,7 @@ async function collect(symbol,end){
    if(!res.ok)throw Error('HTTP '+res.status);
    const raw=await res.text(),r=JSON.parse(raw).chart.result[0],q=r.indicators.quote[0],adj=r.indicators.adjclose?.[0]?.adjclose;
    const rows=r.timestamp.map((t,i)=>({date:new Date(t*1000+8*3600000).toISOString().slice(0,10),open:q.open[i],high:q.high[i],low:q.low[i],close:q.close[i],volume:q.volume[i],adjclose:adj?.[i]??null}));
-   if(rows.length<1000||rows.some((x,i)=>!Number.isFinite(x.close)||x.close<=0||(i&&x.date<=rows[i-1].date)))throw Error('Invalid historical series');
+   const invalid=rows.filter(x=>!Number.isFinite(x.close)||x.close<=0),unordered=rows.filter((x,i)=>i&&x.date<=rows[i-1].date);console.log(JSON.stringify({symbol,host,rows:rows.length,first:rows[0]?.date,last:rows.at(-1)?.date,invalidCount:invalid.length,invalidDates:invalid.slice(0,30).map(x=>x.date),unorderedCount:unordered.length,unorderedDates:unordered.slice(0,30).map(x=>x.date)}));if(rows.length<1000||invalid.length||unordered.length)throw Error('Invalid historical series: rows='+rows.length+', invalid='+invalid.length+', unordered='+unordered.length);
    return {symbol,url,fetchedAt:new Date().toISOString(),rawSha256:hash(raw),rows,events:r.events??{},raw:JSON.parse(raw)};
   }catch(e){errors.push(host+': '+e.message);}
  }
