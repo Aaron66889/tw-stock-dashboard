@@ -4916,6 +4916,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/constituents'){const code=u.searchParams.get('code')||'0050',date=u.searchParams.get('date')||null;return safeApi(res,'constituents',()=>ETF.includes(code)?constituents(code,date):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-health'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-health',()=>ETF.includes(code)?constituentHealth(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
+ if(/^\/api\/sell-(?:research|trade-replay)(?:-v\d+)?$/.test(u.pathname))return send(res,503,{ok:false,status:'RESEARCH_PAUSED',reason:'正式行情服務修復期間暫停賣點研究'});
  if(u.pathname==='/api/sell-trade-replay-v11'&&req.method==='GET')return safeApi(res,'sell-trade-replay-v11',()=>sellTradeReplayV11(u.searchParams.get('date')||'',Number(u.searchParams.get('shares')),Number(u.searchParams.get('proceeds'))));
  if(u.pathname==='/api/sell-trade-replay-v10'&&req.method==='GET')return safeApi(res,'sell-trade-replay-v10',()=>sellTradeReplayV10(u.searchParams.get('date')||'',Number(u.searchParams.get('shares')),Number(u.searchParams.get('proceeds'))));
  if(u.pathname==='/api/sell-trade-replay')return safeApi(res,'sell-trade-replay',()=>sellTradeReplay())
@@ -4924,7 +4925,6 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/sell-research-v7'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v7',()=>ETF.includes(code)?sellResearchV7(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v18'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v18',()=>ETF.includes(code)?sellResearchV18(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v17'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v17',()=>ETF.includes(code)?sellResearchV17(code):Promise.resolve({ok:false,error:'unsupported code'}))}
- if(/^\/api\/sell-(?:research|trade-replay)(?:-v\d+)?$/.test(u.pathname))return send(res,503,{ok:false,status:'RESEARCH_PAUSED',reason:'正式行情服務修復期間暫停賣點研究'});
  if(u.pathname==='/api/sell-research-v21'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v21',()=>sellResearchV21(code))}
  if(u.pathname==='/api/sell-research-v20'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v20',()=>ETF.includes(code)?sellResearchV20(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v19'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v19',()=>code==='0050'?sellResearchV19(code):Promise.resolve({ok:false,error:'unsupported code'}))}
