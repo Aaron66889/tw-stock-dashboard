@@ -1,0 +1,51 @@
+name: Research official assembly
+on:
+  push:
+    branches: [research-isolation-20261203]
+    paths: [.github/workflows/research-official-assembly.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/research-isolation-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unvalidated-public-history
+          run-id: 47046885652
+          github-token: ${{ github.token }}
+      - run: |
+          node <<'NODE'
+          const fs=require('node:fs');
+          (async()=>{
+          const o=JSON.parse(fs.readFileSync('official-checks.json'));
+          for(const r of o.results.filter(x=>x.status==='UNRESOLVED')){
+            for(let i=0;i<3;i++){
+              try{
+                const res=await fetch(r.url,{signal:AbortSignal.timeout(15000),headers:{'User-Agent':'Mozilla/5.0'}});
+                if(!res.ok)throw Error('HTTP '+res.status);
+                const j=await res.json();
+                if(j.stat!=='OK'||!j.data?.length)throw Error(j.stat||'Empty');
+                Object.assign(r,{status:'SOURCE_RETURNED',fields:j.fields,allRows:j.data,monthRows:j.data.length,retried:true});delete r.error;break;
+              }catch(e){r.error=e.message;await new Promise(r=>setTimeout(r,1500));}
+            }
+          }
+          fs.writeFileSync('official-retried.json',JSON.stringify(o));
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          NODE
+      - run: node research/build-official-candidate.cjs official-retried.json public-sample.json official-candidate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-candidate
+          path: |
+            official-retried.json
+            official-candidate.json
+          retention-days: 7
