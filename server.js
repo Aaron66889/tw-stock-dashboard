@@ -497,7 +497,8 @@ function preferYahooTwEtfQuote(quotes,code,y,today){
  };
  return true;
 }
-async function liveEtf4(){
+async function liveEtf4(){return cachedSingleFlight('live:etf4:shared:'+ymdTaipei(),3000,liveEtf4Fetch)}
+async function liveEtf4Fetch(){
  const quotes={},errors=[],today=ymdTaipei();
  // Batch Yahoo begins concurrently with the Anue quote. On any invalid or
  // stale Yahoo response, all original Anue and TWSE fallbacks remain intact.
@@ -535,7 +536,7 @@ async function liveEtf4(){
  const needMis=ETF.filter(c=>!(quotes[c]?.last>0)||!(quotes[c]?.prevClose>0)||(openRequiredToday&&!verifiedEtfOpen(c,today)));
  if(needMis.length){
   try{
-   const ex=needMis.map(c=>'tse_'+c+'.tw').join('|'),rows=(await mis(ex)).msgArray||[],by={};
+   const ex=needMis.map(c=>'tse_'+c+'.tw').join('|'),rows=(await deadline(mis(ex),1800,null))?.msgArray||[],by={};
    for(const x of rows){const q=parseMis(x);if(ETF.includes(q.ticker)){
     by[q.ticker]=q;
     if(openRequiredToday&&officialQuoteDay(q.date)===today&&q.open>0)
@@ -2654,8 +2655,8 @@ async function buyModel(){
  const historyTimeout=c=>({ok:false,code:c,rows:[],source:'歷史來源逾時（模型暫以即時價＋保守預設運作）',validation:{fullHistoryPass:false},error:'history deadline exceeded'});
  const healthTimeout=c=>({ok:true,code:c,usable:false,score:null,divergence:'官方成分來源逾時，暫不計分',sourceCoverage:0,quoteCoverage:0,items:[],reason:'constituent deadline exceeded',source:'timeout'});
  const [ld,etfLd,ctx,ovs,nf,harr,hhealth,instWin,volWindows,yahooChips]=await Promise.all([
-  deadline(liveStable().catch(e=>({ok:false,quotes:{},error:e.message,fetchedAt:null})),8000,{ok:false,quotes:{},market:null,tsmc:null,error:'market deadline exceeded',fetchedAt:null}),
-  deadline(liveEtf4().catch(e=>({ok:false,quotes:{},error:e.message,fetchedAt:null})),9000,{ok:false,quotes:{},error:'ETF live deadline exceeded',fetchedAt:null}),
+  deadline(cachedSingleFlight('live:market:shared:'+ymdTaipei(),3000,()=>liveStable()).catch(e=>({ok:false,quotes:{},error:e.message,fetchedAt:null})),18000,{ok:false,quotes:{},market:null,tsmc:null,error:'market deadline exceeded',fetchedAt:null}),
+  deadline(liveEtf4().catch(e=>({ok:false,quotes:{},error:e.message,fetchedAt:null})),18000,{ok:false,quotes:{},error:'ETF live deadline exceeded',fetchedAt:null}),
   deadline(cached('ctx',30000,context).catch(()=>null),6000,null),
   deadline(cached('ovs',45000,overseas).catch(()=>null),6000,null),
   deadline(nightFuture().catch(()=>null),6000,null),
@@ -3626,7 +3627,7 @@ async function preopenTxfPump(){
   if(tickMins===539&&tick.s>=30){const old=getPreopenSnapshot(tick.day);if(old&&!old.locked)savePreopenSnapshot({...old,locked:true,lockedAt:new Date().toISOString(),source:'server-auto-08:57-lock'})}
   const nf=await nightFuture();RUNTIME.nf=nf;
   if(tickMins>=537){
-   const bm=await deadline(cachedSingleFlight('buymodel',8000,buyModel),9500,null);
+   const bm=await deadline(cachedSingleFlight('buymodel',8000,buyModel),19000,null);
    if(bm?.models){
     const models={};for(const c of ETF){const r=bm.models[c];if(r&&!r.error&&r.raw)models[c]=r.raw}
     if(Object.keys(models).length){
@@ -4919,6 +4920,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/sell-research-v7'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v7',()=>ETF.includes(code)?sellResearchV7(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v18'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v18',()=>ETF.includes(code)?sellResearchV18(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v17'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v17',()=>ETF.includes(code)?sellResearchV17(code):Promise.resolve({ok:false,error:'unsupported code'}))}
+ if(/^\/api\/sell-(?:research|trade-replay)(?:-v\d+)?$/.test(u.pathname))return send(res,503,{ok:false,status:'RESEARCH_PAUSED',reason:'正式行情服務修復期間暫停賣點研究'});
  if(u.pathname==='/api/sell-research-v21'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v21',()=>sellResearchV21(code))}
  if(u.pathname==='/api/sell-research-v20'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v20',()=>ETF.includes(code)?sellResearchV20(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/sell-research-v19'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'sell-research-v19',()=>code==='0050'?sellResearchV19(code):Promise.resolve({ok:false,error:'unsupported code'}))}
