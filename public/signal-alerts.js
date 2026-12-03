@@ -98,10 +98,10 @@
   if(typeof root.Notification==='function'&&root.Notification.permission==='granted')try{new root.Notification('台股戰情｜通知測試',{body:'四檔ETF買點提醒已準備就緒。',tag:'twstock-test'})}catch(_){}
  }
  function observeLayers(state,buy,live){
-  if(!enabled||!marketOpen()||!buy?.ok||buy.dataFresh!==true||!fresh(buy.fetchedAt,95000))return;
+  if(!enabled||!marketOpen()||!buy?.ok||!fresh(buy.fetchedAt,90000))return;
   for(const code of ETF){
    const m=state?.models?.[code],r=buy.models?.[code],q=live?.quotes?.[code];
-   if(!m?.layers||!r||r.error||!quoteOkay(q))continue;
+   if(buy.modelFreshByCode?.[code]!==true||!m?.layers||!r||r.error||!quoteOkay(q))continue;
    for(let i=0;i<3;i++){
     const layer=m.layers[i],px=Number(q.last),z=layer?.confirmedZone||layer?.zone;
     if(!layer?.confirmed||layer.gateBlocked||r.hardVeto||r.noBuyToday||!z)continue;
