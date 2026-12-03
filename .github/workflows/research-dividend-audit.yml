@@ -1,0 +1,35 @@
+name: Research dividend audit
+on:
+  push:
+    branches: [research-isolation-20261203]
+    paths: [.github/workflows/research-dividend-audit.yml, research/audit-dividend-factors.cjs]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/research-isolation-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: official-candidate
+          run-id: 47048877300
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: unvalidated-public-history
+          run-id: 47046885652
+          github-token: ${{ github.token }}
+      - run: node research/audit-dividend-factors.cjs official-candidate.json public-sample.json dividend-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dividend-audit
+          path: dividend-audit.json
+          retention-days: 7
