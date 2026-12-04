@@ -1,0 +1,5 @@
+const assert=require('node:assert/strict'),{evaluate}=require('./shadow-defense');
+const dates=Array.from({length:70},(_,i)=>new Date(Date.UTC(2020,0,i+1)).toISOString().slice(0,10));
+const market=dates.map((date,i)=>({date,close:100-i*.1}));const etf=dates.map((date,i)=>({date,close:100-i*.2,volume:100}));etf.at(-1).close*=.97;etf.at(-1).volume=200;
+const x={code:'0050',etf,market,asOf:dates.at(-1),verified:true};const original=JSON.stringify(x);let count=0;function check(y,status){const r=evaluate(y);assert.equal(r.status,status);assert.equal(r.tradeAllowed,false);count++;}
+check(x,'SHADOW_CANDIDATE');check({...x,verified:false},'BLOCKED');check({...x,verified:'true'},'BLOCKED');for(const code of ['0056','00878','00919'])check({...x,code},'BLOCKED');check({...x,etf:etf.slice(0,-1)},'BLOCKED');check({...x,etf:etf.filter((_,i)=>i!==65)},'BLOCKED');check({...x,etf:etf.map((r,i)=>i===69?{...r,volume:0}:r)},'BLOCKED');check({...x,etf:etf.map((r,i)=>i===69?{...r,volume:100}:r)},'NO_SIGNAL');check({...x,asOf:dates.at(-2)},'BLOCKED');assert.equal(JSON.stringify(x),original);console.log(JSON.stringify({passed:count,mutation:false}));
