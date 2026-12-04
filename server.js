@@ -454,7 +454,7 @@ async function yahooTaiwanJsonQuoteBatch(day=ymdTaipei()){
      if(!(price>0&&seconds>0))continue;
      const time=new Date(seconds*1000),at=time.getTime(),age=Date.now()-at;
      if(!Number.isFinite(at)||ymdTaipei(time)!==day||
-       age< -30000||(twMarketOpenNow()&&age>90000))break;
+       age< -30000||(twMarketOpenNow()&&age>90000))continue;
      const observed=prices.slice(0,i+1).filter((p,j)=>Number(p)>0&&Number(ts[j])>0&&ymdTaipei(new Date(Number(ts[j])*1000))===day).map(Number);
      out[code]={ticker:code,name:META[code]?.name||code,
       last:price,prevClose:n(chart.meta?.previousClose??chart.meta?.chartPreviousClose),
@@ -549,10 +549,10 @@ async function liveEtf4Fetch(){
  // Independent chart transport fallback: only accept a dated, recent provider price.
  const missingLive=ETF.filter(c=>!quotes[c]?.last);
  if(missingLive.length){
-  const candidates=await Promise.all(missingLive.map(async c=>[c,await deadline(yahooTwOne(c,false).catch(()=>null),4200,null)]));
+  const candidates=await Promise.all(missingLive.map(async c=>[c,await deadline(yahooTwOne(c,false).catch(e=>{errors.push('Yahoo chart '+c+': '+String(e.message||e));return null}),4200,null)]));
   for(const [c,y] of candidates){
    const at=Date.parse(y?.time||''),age=Date.now()-at;
-   if(!y||y.source!=='Yahoo Finance regularMarketPrice'||!(y.last>0&&y.prevClose>0)||!Number.isFinite(at)||ymdTaipei(new Date(at))!==today||age< -30000||(twMarketOpenNow()&&age>90000))continue;
+   if(!y||y.source!=='Yahoo Finance regularMarketPrice'||!(y.last>0&&y.prevClose>0)||!Number.isFinite(at)||ymdTaipei(new Date(at))!==today||age< -30000||(twMarketOpenNow()&&age>90000)){errors.push('Yahoo chart '+c+': '+(!y?'unavailable':JSON.stringify({source:y.source,time:y.time,ageMs:Number.isFinite(age)?age:null,last:y.last,prevClose:y.prevClose})));continue;}
    quotes[c]={...y,date:today,quoteTimeVerified:true,providerTimeVerified:true,quoteAgeMs:Math.max(0,age),serverFetchedAt:new Date().toISOString(),source:'Yahoo Finance chart（報價時間驗證）'};
    if(y.open>0&&validSessionRange(y)){storeVerifiedEtfOpen(c,today,y.open,'Yahoo Finance 1m/meta（當日時間核對）');}
   }
