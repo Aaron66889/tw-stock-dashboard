@@ -1,0 +1,20 @@
+name: Shadow research checks
+on:
+  push:
+    branches: [research-isolation-20261203]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shadow-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check shadow-defense.js
+      - run: node --check shadow-state-v2.js
+      - run: node shadow-defense.test.js
+      - run: node shadow-state.test.js
