@@ -589,8 +589,8 @@ async function loadServerPreopen(){if(document.visibilityState==='hidden')return
 function handlePreopen(){
  if(!lastBuy)return;const d=taipeiNow(),m=d.getHours()*60+d.getMinutes(),sec=d.getSeconds(),wd=d.getDay(),key=dayKey();if(wd===0||wd===6)return;
  if(PREOPEN.day!==key)PREOPEN={day:key,draft:null,locked:null};
- if(m>=537&&m<540&&!PREOPEN.locked){PREOPEN.draft={at:new Date().toISOString(),models:{},txfLead:lastBuy?.nightFuture?.preopenLead||null};ETF.forEach(c=>{const r=lastBuy.models[c];if(r&&!r.error)PREOPEN.draft.models[c]=r.raw});if(m===539&&sec>=30){PREOPEN.locked=PREOPEN.draft;addEvent('08:59:30盤前三層已鎖定（含08:45台指日盤先行訊號）。','pre')}}
- if(m>=540&&!PREOPEN.locked&&PREOPEN.draft)PREOPEN.locked=PREOPEN.draft;saveJSON('v124_preopen',PREOPEN)
+ if(m>=537&&m<540&&!PREOPEN.locked){PREOPEN.draft={at:new Date().toISOString(),models:{},txfLead:lastBuy?.nightFuture?.preopenLead||null};ETF.forEach(c=>{const r=lastBuy.models[c];if(r&&!r.error&&lastBuy.modelFreshByCode?.[c]===true)PREOPEN.draft.models[c]=r.raw});if(m===539&&sec>=30&&Object.keys(PREOPEN.draft.models).length){PREOPEN.locked=PREOPEN.draft;addEvent('08:59:30盤前三層已鎖定（含08:45台指日盤先行訊號）。','pre')}}
+ if(m>=540&&!PREOPEN.locked&&Object.keys(PREOPEN.draft?.models||{}).length)PREOPEN.locked=PREOPEN.draft;saveJSON('v124_preopen',PREOPEN)
 }
 // L2/L3 confirmation floors offset the existing below-L1 priceFit penalty by 4/8 points; the displayed model score and all three price zones remain unchanged.
 const LAYER_CONFIRM_RULES=[
