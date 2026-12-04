@@ -588,8 +588,9 @@ async function liveEtf4Fetch(){
      await deadline(yahooTwOne(c,false).catch(()=>null),4200,null)
     ]));
     for(const [c,y] of ys){
-     if(!y||!(Number(y.open)>0)||!quotes[c]||!Number.isFinite(Date.parse(y.time||''))||ymdTaipei(new Date(y.time))!==today)continue;
+     if(!y||!quotes[c]||!Number.isFinite(Date.parse(y.time||''))||ymdTaipei(new Date(y.time))!==today)continue;
      const z=quotes[c];
+     if(!z.openVerified&&!(Number(y.open)>0))continue;
      if(!z.openVerified)z.open=Number(y.open);
      if(validSessionRange({...z,high:y.high,low:y.low})){z.high=Number(y.high);z.low=Number(y.low);z.rangeSource='Yahoo Finance 1m/meta';}
      if(!(Number(z.prevClose)>0)&&Number(y.prevClose)>0)z.prevClose=Number(y.prevClose);
