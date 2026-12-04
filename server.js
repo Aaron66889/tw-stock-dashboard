@@ -4893,6 +4893,14 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/history-warm'){const code=u.searchParams.get('code'),all=u.searchParams.get('all')==='1';if(all)ETF.forEach(c=>enqueueHistory(c,false));else if(ETF.includes(code))enqueueHistory(code,true);return send(res,200,{ok:true,status:'WARMING',history:ETF.map(historyProgress)});}
  if(u.pathname==='/api/preopen-snapshot')return send(res,200,{ok:true,build:BUILD,day:ymdTaipei(),snapshot:getPreopenSnapshot(),generatedAt:new Date().toISOString()});
  if(u.pathname==='/api/validation')return safeApi(res,'validation',()=>validationReport(u.searchParams.get('deep')==='1'));
+ if(u.pathname==='/api/research-history-export'){
+  if(req.method!=='GET')return send(res,405,{ok:false,error:'GET only'});
+  const code=u.searchParams.get('code');
+  if(!ETF.includes(code))return send(res,400,{ok:false,error:'unsupported code'});
+  const h=diskRead(readyFile(code)),v=h?.validation;
+  if(!h?.ready||!v?.backtestReadyPass||!v.priceHistoryPass||!v.backtestPrecisionPass||!v.dividendCoveragePass||h.adjustmentAnomalies?.length||(code==='0050'&&h.normalizationVersion!=='scale-v2'))return send(res,409,{ok:false,status:'HISTORY_NOT_VALIDATED',code});
+  return send(res,200,{ok:true,ready:true,code,source:h.source,fetchedAt:h.fetchedAt,normalizationVersion:h.normalizationVersion,validation:v,corporateActions:h.corporateActions||[],adjustmentAnomalies:h.adjustmentAnomalies||[],rows:h.rows});
+ }
  if(u.pathname==='/api/official-history'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'official-history',async()=>{if(!ETF.includes(code))return{ok:false,error:'unsupported code'};const h=await officialHistory(code);return h.ready?{ok:true,ready:true,code,source:h.source,validation:h.validation,corporateActions:h.corporateActions,adjustmentAnomalies:h.adjustmentAnomalies,rows:h.rows.length,first:h.rows[0]?.date,last:h.rows.at(-1)?.date}:{ok:true,ready:false,status:'WARMING',code,progress:h.progress}})}
  if(u.pathname==='/api/diagnostics')return send(res,200,{ok:true,version:VERSION,build:BUILD,marketSource:RUNTIME.live?.source||null,marketRealtime:RUNTIME.live?.realtime??null,lastRefresh:RUNTIME.lastRefresh,errors:RUNTIME.errors||[],preopenTxfLead:RUNTIME.nf?.preopenLead||null,preopenTxfSamples:preopenTxfSamples.length,preopenSnapshot:getPreopenSnapshot(),constituentVersions:constituentVersionSummary(),historyQueue:ETF.map(historyProgress),historyAllPass:ETF.every(c=>historyProgress(c).fullHistoryPass===true),yahoo0050:{enabled:true,mode:'v8 chart period1/period2 adjusted OHLC'},goodinfo0050:{enabled:true,mode:'POST long-history',cachedRows:GOODINFO_0050_CACHE.rows.length,period:GOODINFO_0050_CACHE.period,error:GOODINFO_0050_CACHE.error,sourceUrl:GOODINFO_0050_CACHE.url||'https://goodinfo.tw/tw/ShowK_Chart.asp?STOCK_ID=0050&CHT_CAT2=DATE&STEP=DATA&PERIOD=6000&PRICE_ADJ=T'},now:new Date().toISOString()});
  if(u.pathname==='/api/etf-live'){
