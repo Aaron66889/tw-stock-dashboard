@@ -886,8 +886,9 @@ async function refreshBreadthRuntime(force=false){
  const now=Date.now(),today=ymdTaipei();
  if(BREADTH_RUNTIME.lockedDay&&BREADTH_RUNTIME.lockedDay!==today){BREADTH_RUNTIME.lockedDay=null;BREADTH_RUNTIME.value=null;BREADTH_RUNTIME.error=null;BREADTH_RUNTIME.lastAttempt=0}
  if(BREADTH_RUNTIME.lockedDay===today&&BREADTH_RUNTIME.value?.official&&BREADTH_RUNTIME.value?.sourceDate===today)return BREADTH_RUNTIME.value;
- if(BREADTH_RUNTIME.refreshing)return BREADTH_RUNTIME.value;
- if(!force&&BREADTH_RUNTIME.value&&now-BREADTH_RUNTIME.lastAttempt<25000)return BREADTH_RUNTIME.value;
+ const recentValue=()=>{const v=BREADTH_RUNTIME.value;return v?.sourceDate===today&&Date.now()-Date.parse(v.asOf)<90000?v:null;};
+ if(BREADTH_RUNTIME.refreshing)return recentValue();
+ if(!force&&now-BREADTH_RUNTIME.lastAttempt<60000)return recentValue();
  BREADTH_RUNTIME.refreshing=true;BREADTH_RUNTIME.lastAttempt=now;
  try{
   const t=taipeiClock(),mins=t.h*60+t.m,weekday=['Mon','Tue','Wed','Thu','Fri'].includes(t.weekday);
