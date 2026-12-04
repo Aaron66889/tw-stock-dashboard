@@ -534,7 +534,7 @@ async function liveEtf4Fetch(){
    for(const c of needMis){
     const q=by[c];if(!q)continue;
     if(!quotes[c]&&q.last>0&&officialQuoteDay(q.date)===today){const at=Date.parse(today+'T'+q.time+'+08:00'),age=Date.now()-at;if(Number.isFinite(at)&&age>=-30000&&(!twMarketOpenNow()||age<=90000))quotes[c]={...q,date:today,time:new Date(at).toISOString(),quoteTimeVerified:true,providerTimeVerified:true,quoteAgeMs:Math.max(0,age),source:'TWSE MIS fallback',realtime:true,serverFetchedAt:new Date().toISOString()};}
-    else if(quotes[c]){
+    else if(quotes[c]&&officialQuoteDay(q.date)===today){
      const z=quotes[c];
      for(const k of ['prevClose','open','high','low','volume'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
      if(!(z.last>0)&&q.last>0)z.last=q.last;
@@ -606,10 +606,10 @@ async function liveEtf4Fetch(){
   if(!quotes[c])quotes[c]={...lg.q,source:(lg.q.source||'即時')+'｜last-good緩衝',lastGoodFallback:true};
   else{
    const z=quotes[c],q=lg.q;
-   for(const k of ['last','prevClose','open','high','low','volume'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
-   z.source=(z.source||q.source||'即時')+'｜last-good欄位緩衝';z.lastGoodFallback=true;
-   // If the current transport supplied a fresh last, keep its fresh timestamp; otherwise preserve the old timestamp.
-   if(!(z.serverFetchedAt&&Number(z.last)>0))z.serverFetchedAt=q.serverFetchedAt;
+   const liveLast=Number(z.last)>0&&z.providerTimeVerified===true&&z.date===today&&Number.isFinite(Date.parse(z.time))&&now-Date.parse(z.time)>=-30000&&now-Date.parse(z.time)<=90000;
+   if(!liveLast){quotes[c]={...q,source:(q.source||'即時')+'｜last-good緩衝',lastGoodFallback:true};continue;}
+   // Only reuse same-session verified open; never borrow execution price or reference fields.
+   if(!z.openVerified&&q.openVerified===true&&Number(q.open)>0){z.open=q.open;z.openVerified=true;z.openSource=q.openSource;z.auxiliaryFallback=true;z.source=(z.source||'即時')+'｜當日開盤緩衝';}
   }
  }
  for(const c of ETF)sanitizeSessionRange(quotes[c]);
