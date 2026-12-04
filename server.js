@@ -592,6 +592,8 @@ async function liveEtf4Fetch(){
      if(!z.openVerified)z.open=Number(y.open);
      if(validSessionRange({...z,high:y.high,low:y.low})){z.high=Number(y.high);z.low=Number(y.low);z.rangeSource='Yahoo Finance 1m/meta';}
      if(!(Number(z.prevClose)>0)&&Number(y.prevClose)>0)z.prevClose=Number(y.prevClose);
+     const volumeAge=Date.now()-Date.parse(y.time);
+     if(!(Number(z.volume)>0)&&Number(y.volume)>0&&y.source==='Yahoo Finance regularMarketPrice'&&volumeAge>=-30000&&volumeAge<=90000){z.volume=Number(y.volume);z.volumeSource='Yahoo Finance regularMarketVolume（當日時間核對）';}
      if(!z.openVerified){z.openSource='Yahoo Finance 1m/meta（當日時間核對）';z.openVerified=true;storeVerifiedEtfOpen(c,today,z.open,z.openSource);}
      z.source=(z.source||'ETF live')+'＋Yahoo開盤補全';
     }
