@@ -1206,19 +1206,7 @@ async function taiexHistory(){
   }
  });
 }
-async function taiexLongHistory(){
- return cached('taiexhist:long',6*60*60*1000,async()=>{
-  const period2=Math.floor(Date.now()/1000),urls=[1,2].map(h=>`https://query${h}.finance.yahoo.com/v8/finance/chart/%5ETWII?period1=0&period2=${period2}&interval=1d&includePrePost=false`),errors=[];
-  for(const url of urls){try{
-   const d=await getJSONQuick(url,{'Referer':'https://finance.yahoo.com/'},12000),r=d?.chart?.result?.[0];if(!r)throw Error(d?.chart?.error?.description||'empty chart result');
-   const ts=r.timestamp||[],q=r.indicators?.quote?.[0]||{},rows=[];
-   for(let i=0;i<ts.length;i++){const close=Number(q.close?.[i]);if(!(close>0))continue;rows.push({date:new Date(ts[i]*1000).toISOString().slice(0,10),close});}
-   const ded=[...new Map(rows.map(x=>[x.date,x])).values()].sort((a,b)=>a.date.localeCompare(b.date));if(ded.length<1000)throw Error('TAIEX long rows insufficient: '+ded.length);
-   return{ok:true,source:'Yahoo ^TWII 長期日線（僅作ETF相對強弱／回測基準）',rows:ded,fetchedAt:new Date().toISOString()};
-  }catch(e){errors.push(e.message||String(e))}}
-  throw Error('TAIEX long history unavailable: '+errors.join(' | '));
- });
-}
+async function taiexLongHistory(){const h=diskRead('taiex_frozen.json');if(!h?.source||!Array.isArray(h.rows)||h.rows.length<1000||h.rows.some((r,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isFinite(r.close)||r.close<=0||(i>0&&r.date<=h.rows[i-1].date)))throw Error('Missing or invalid frozen TAIEX history');return h;}
 function periodReturn(rows,nDays){const a=rows.filter(x=>Number.isFinite(x.close));return a.length>nDays?(a.at(-1).close/a.at(-(nDays+1)).close-1)*100:null}
 
 async function yahooQuote(symbol){
@@ -1775,7 +1763,7 @@ async function warmHistoryWorker(code){
  if(!ready.validation?.fullHistoryPass){const repair=repairKeysFromValidation(code,ready.validation,ready.adjustmentAnomalies);if(!ready.validation?.backtestPrecisionPass){for(const [k,v] of Object.entries(byMonth))if(k>='2010-01'&&Array.isArray(v)&&v.some(x=>!x.ohlc))repair.push(k)}for(const k of new Set(repair))delete byMonth[k];if(repair.length){diskWrite(historyFile(code),{months:byMonth,updatedAt:new Date().toISOString(),repairKeys:[...new Set(repair)]});job.repairKeys=[...new Set(repair)];setTimeout(()=>enqueueHistory(code,true),12000)}}
  HISTORY_JOBS.set(code,job);return ready;
 }
-async function officialHistory(code){const ready=diskRead(readyFile(code));if(ready?.validation?.backtestReadyPass&&!(code==='0050'&&ready.normalizationVersion!=='scale-v2')){if(readyRefreshDue(ready))enqueueHistory(code,false);return ready}enqueueHistory(code,true);return{ok:true,ready:false,warming:true,code,source:ready?.rows?.length?'TWSE官方歷史驗證未通過，背景重驗中':'TWSE官方歷史背景建立中',progress:historyProgress(code),rows:ready?.rows||[],validation:ready?.validation||null,corporateActions:ready?.corporateActions||[],adjustmentAnomalies:ready?.adjustmentAnomalies||[]}}
+async function officialHistory(code){const ready=diskRead(readyFile(code));if(!ready?.validation?.backtestReadyPass||(code==='0050'&&ready.normalizationVersion!=='scale-v2'))throw Error('Missing validated frozen ETF history: '+code);return ready;}
 async function yahooHistoryFallback(code){
  const period2=Math.floor(Date.now()/1000),url='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(code+'.TW')+'?period1=0&period2='+period2+'&interval=1d&events=div%2Csplits';
  const d=await getJSON(url),r=d?.chart?.result?.[0];if(!r)throw Error('No fallback history '+code);const ts=r.timestamp||[],q=r.indicators?.quote?.[0]||{},adj=r.indicators?.adjclose?.[0]?.adjclose||[],rows=[];
