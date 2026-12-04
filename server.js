@@ -23,10 +23,12 @@ const PUBLIC=path.join(__dirname,'public');
 const VERSION='V12.4';
 const BUILD='16.8.102-LEDGER-COMMIT';
 const TRADE_RETURN_VERSION='cash-entitlement-total-return-v2';
-const DATA_DIR=path.join(__dirname,'data'); if(!fs.existsSync(DATA_DIR))fs.mkdirSync(DATA_DIR,{recursive:true});
-const SUPABASE_URL=String(process.env.SUPABASE_URL||'').replace(/\/+$/,'');
-const SUPABASE_SECRET_KEY=String(process.env.SUPABASE_SECRET_KEY||'').trim();
-const MODEL_SYNC_KEY=String(process.env.MODEL_SYNC_KEY||'').trim();
+const RESEARCH_ONLY=process.argv[2]==='--offline-research';
+if(!RESEARCH_ONLY)throw Error('Research branch: use --offline-research; HTTP startup disabled');
+const DATA_DIR=path.join(__dirname,'research-data'); if(!fs.existsSync(DATA_DIR))fs.mkdirSync(DATA_DIR,{recursive:true});
+const SUPABASE_URL='';
+const SUPABASE_SECRET_KEY='';
+const MODEL_SYNC_KEY='';
 const MODEL_SYNC_META_ID='__MODEL_SYNC_META__';
 const HOLDINGS_SYNC_ID='__HOLDINGS_STATE__';
 const CONSTITUENT_VERSION_SYNC_ID='__CONSTITUENT_VERSIONS__';
@@ -4947,37 +4949,15 @@ server.keepAliveTimeout=120000;
 server.headersTimeout=125000;
 server.requestTimeout=30000;
 server.on('clientError',(err,socket)=>{try{if(socket.writable)socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')}catch(_){}});
-server.listen(PORT,'0.0.0.0',()=>{
- console.log(VERSION+' '+BUILD+' listening on '+PORT);
- // Restore small operational snapshots before the first live/model refresh when Supabase is configured.
- setTimeout(()=>ensureOperationalMetaRestored().catch(()=>{}),0);
- // Stability-only scheduling: do not start full-history warming while the first live/model refresh is still opening external connections.
- setTimeout(refreshRuntime,5000);
- // One read-only source acceptance probe after startup. It logs public
- // dividends only, never mutates holdings, entitlements, or model trading.
- setTimeout(()=>twseOfficialUpcomingCashMap().then(r=>{
-  console.log('[DIVIDEND-OFFICIAL-CHECK]',JSON.stringify({
-   day:ymdTaipei(),ok:r.ok,
-   upcoming:Object.fromEntries(ETF.map(c=>[c,r.byCode?.[c]||null])),
-   errors:r.errors||[]
-  }));
- }).catch(e=>console.warn('[DIVIDEND-OFFICIAL-CHECK]',String(e.message||e))),12500);
- setInterval(refreshRuntime,120000);
- // A/B forward signal sampling: cloud lease makes exactly one Render instance the scanner per cycle.
- setTimeout(()=>trendLedgerScan().catch(()=>{}),30000);
- setInterval(()=>trendLedgerScan().catch(()=>{}),5*60*1000);
- // Read-only opportunity ledger uses the existing background buyModel snapshot;
- // stagger behind the scheduled 120s model refresh and never query external prices.
- setTimeout(()=>gateLedgerScan().catch(()=>{}),16000);
- setInterval(()=>gateLedgerScan().catch(()=>{}),120000);
- setTimeout(()=>refreshBreadthRuntime(true).catch(()=>{}),8000);
- setInterval(()=>{const t=taipeiClock(),m=t.h*60+t.m;if(['Mon','Tue','Wed','Thu','Fri'].includes(t.weekday)&&m>=540&&BREADTH_RUNTIME.lockedDay!==t.day)refreshBreadthRuntime(false).catch(()=>{})},30000);
- // Dedicated 08:45~08:59:59 TXF sampler. It is idle outside the pre-open window and gives the 08:57/08:58/08:59 model the actual 12-minute day-session path.
- setTimeout(preopenTxfPump,2500);
- setInterval(preopenTxfPump,5000);
- setTimeout(warmShadowPolicyOffHours,4*60*1000);
- setInterval(warmShadowPolicyOffHours,4*60*1000);
- setTimeout(autoWarmAllHistory,45000);
- setInterval(autoWarmAllHistory,30*60*1000);
-});
-
+async function runOfflineResearch(){
+ const version=process.argv[3],code=process.argv[4];
+ if(!['v20','v21'].includes(version)||!ETF.includes(code)||(version==='v21'&&code!=='0050'))throw Error('Usage: node server.js --offline-research v20|v21 ETF');
+ const h=diskRead(readyFile(code));
+ if(!h?.validation?.backtestReadyPass||(code==='0050'&&h.normalizationVersion!=='scale-v2'))throw Error('Validated history required in research-data');
+ const result=await (version==='v20'?sellResearchV20(code):sellResearchV21(code));
+ const output=path.join(DATA_DIR,version+'-'+code+'-result.json');
+ fs.writeFileSync(output,JSON.stringify(result,null,2));
+ console.log(JSON.stringify({output,ok:result.ok,ready:result.ready,status:result.status}));
+ if(!result.ok||!result.ready)process.exitCode=1;
+}
+runOfflineResearch().catch(e=>{console.error(e.message);process.exitCode=1});
