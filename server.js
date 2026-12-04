@@ -546,7 +546,18 @@ async function liveEtf4Fetch(){
    }
   }catch(e){errors.push('TWSE MIS field fill: '+(e.message||String(e)))}
  }
- // TWSE official open overrides an unverified Anue opening field.
+ // Independent chart transport fallback: only accept a dated, recent provider price.
+ const missingLive=ETF.filter(c=>!quotes[c]?.last);
+ if(missingLive.length){
+  const candidates=await Promise.all(missingLive.map(async c=>[c,await deadline(yahooTwOne(c,false).catch(()=>null),4200,null)]));
+  for(const [c,y] of candidates){
+   const at=Date.parse(y?.time||''),age=Date.now()-at;
+   if(!y||y.source!=='Yahoo Finance regularMarketPrice'||!(y.last>0&&y.prevClose>0)||!Number.isFinite(at)||ymdTaipei(new Date(at))!==today||age< -30000||(twMarketOpenNow()&&age>90000))continue;
+   quotes[c]={...y,date:today,quoteTimeVerified:true,providerTimeVerified:true,quoteAgeMs:Math.max(0,age),serverFetchedAt:new Date().toISOString(),source:'Yahoo Finance chart（報價時間驗證）'};
+   if(y.open>0&&validSessionRange(y)){storeVerifiedEtfOpen(c,today,y.open,'Yahoo Finance 1m/meta（當日時間核對）');}
+  }
+ }
+ // Apply verified same-session opening prices.
  for(const c of ETF){const o=verifiedEtfOpen(c,today);if(o&&quotes[c]){
    quotes[c].open=o.price;quotes[c].openSource=o.source;quotes[c].openVerified=true;
  }}
