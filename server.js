@@ -455,8 +455,10 @@ async function yahooTaiwanJsonQuoteBatch(day=ymdTaipei()){
      const time=new Date(seconds*1000),at=time.getTime(),age=Date.now()-at;
      if(!Number.isFinite(at)||ymdTaipei(time)!==day||
        age< -30000||(twMarketOpenNow()&&age>90000))break;
+     const observed=prices.slice(0,i+1).filter((p,j)=>Number(p)>0&&Number(ts[j])>0&&ymdTaipei(new Date(Number(ts[j])*1000))===day).map(Number);
      out[code]={ticker:code,name:META[code]?.name||code,
       last:price,prevClose:n(chart.meta?.previousClose??chart.meta?.chartPreviousClose),
+      observedHigh:observed.length?Math.max(...observed):null,observedLow:observed.length?Math.min(...observed):null,
       time:time.toISOString(),date:day,quoteTimeVerified:true,
       providerTimeVerified:true,quoteAgeMs:Math.max(0,age),
       source:'Yahoo台灣股市JSON即時行情',realtime:true};
@@ -619,7 +621,7 @@ async function liveEtf4Fetch(){
   ETF_PRICE_SOURCE_LOG_AT=now;
   console.log('[ETF-QUOTE-SOURCES]',JSON.stringify({date:today,quotes:ETF.map(code=>({code,source:quotes[code]?.source||'MISSING',last:quotes[code]?.last??null,providerTime:quotes[code]?.time||null,ageMs:quotes[code]?.quoteAgeMs??null,yahooStatus:YAHOO_TW_BATCH_CACHE.status})),incomplete,errors:errors.slice(0,4)}));
  }
- return{ok:incomplete.length===0,source:'Yahoo台灣股市有效時間優先 + Anue備援 + TWSE欄位／除息參考價 + 90s last-good',fetchedAt:new Date().toISOString(),quotes,corporateActions,
+ return{ok:incomplete.length===0,source:'Yahoo台灣股市有效時間優先 + TWSE備援／除息參考價 + 90s last-good',fetchedAt:new Date().toISOString(),quotes,corporateActions,
   missing:ETF.filter(c=>!quotes[c]?.last),incomplete,errors};
 }
 
