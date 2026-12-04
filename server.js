@@ -133,8 +133,8 @@ function twseFieldIndex(fields,patterns){
 }
 async function twseExRightReferences(day=ymdTaipei()){
  const key=String(day).replace(/-/g,''),cacheKey='twse:twt49u:'+key;
- return cached(cacheKey,6*60*60*1000,async()=>{
-  const url=`https://www.twse.com.tw/exchangeReport/TWT49U?response=json&strDate=${key}&endDate=${key}&_=${Date.now()}`;
+ return cachedSingleFlight(cacheKey,6*60*60*1000,async()=>{
+  const url=`https://www.twse.com.tw/rwd/zh/exRight/TWT49U?response=json&strDate=${key}&endDate=${key}&_=${Date.now()}`;
   const d=await getJSONQuick(url,{'Referer':'https://www.twse.com.tw/','Cache-Control':'no-cache','Pragma':'no-cache'},6500);
   const table=Array.isArray(d?.tables)?d.tables[0]:null,fields=d?.fields||table?.fields||[],rows=d?.data||table?.data||[],map={};
   const iCode=twseFieldIndex(fields,[/^股票代號$/,/^證券代號$/]),iName=twseFieldIndex(fields,[/^股票名稱$/,/^證券名稱$/]),
