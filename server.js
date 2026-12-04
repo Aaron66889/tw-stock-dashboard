@@ -508,22 +508,7 @@ async function liveEtf4Fetch(){
  const yahooBatchPromise=yahooTaiwanJsonQuoteBatch(today);
  // Fetch the official ex-right/ex-dividend reference in parallel with live quotes so the first request does not add serial latency.
  const corpRefPromise=deadline(twseExRightReferences(today).catch(e=>({ok:false,day:today,map:{},source:'TWSE TWT49U',error:e.message})),4200,null);
- // Primary: Anue. Keep its live last price when available.
- try{
-  const syms=ETF.map(c=>'TWS:'+c+':STOCK').join(',');
-  const url='https://ws.api.cnyes.com/ws/api/v1/quote/quotes/'+syms+
-            '?column=FORMAT&_='+(Date.now()+'_'+Math.random().toString(36).slice(2));
-  const d=await getJSONQuick(url,{
-   'User-Agent':'Mozilla/5.0','Referer':'https://www.cnyes.com/',
-   'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache','Accept-Encoding':'identity'
-  },4500);
-  for(const x of (d?.data||[])){
-   const code=String(x?.['200010']||'').trim();if(!ETF.includes(code))continue;
-   const last=n(x?.['200026']);
-   if(last>0)quotes[code]={ticker:code,name:x?.['200009']||code,last,prevClose:n(x?.['200031']),change:n(x?.['200027']),changePct:n(x?.['200044']),
-    open:n(x?.['200032']),high:n(x?.['200033']),low:n(x?.['200034']),volume:n(x?.['200036']),time:null,date:ymdTaipei(),source:'Anue 鉅亨',realtime:true,serverFetchedAt:new Date().toISOString()};
-  }
- }catch(e){errors.push('Anue 鉅亨: '+(e.message||String(e)))}
+ // ETF execution quotes use Yahoo Taiwan first; no Anue ETF request.
  const yahooCandidates=await yahooBatchPromise;
  for(const code of ETF){
   const y=yahooCandidates[code];
@@ -548,10 +533,10 @@ async function liveEtf4Fetch(){
    }}
    for(const c of needMis){
     const q=by[c];if(!q)continue;
-    if(!quotes[c]&&q.last>0)quotes[c]={...q,source:'TWSE MIS fallback',realtime:true,serverFetchedAt:new Date().toISOString()};
+    if(!quotes[c]&&q.last>0&&officialQuoteDay(q.date)===today){const at=Date.parse(today+'T'+q.time+'+08:00'),age=Date.now()-at;if(Number.isFinite(at)&&age>=-30000&&(!twMarketOpenNow()||age<=90000))quotes[c]={...q,date:today,time:new Date(at).toISOString(),quoteTimeVerified:true,providerTimeVerified:true,quoteAgeMs:Math.max(0,age),source:'TWSE MIS fallback',realtime:true,serverFetchedAt:new Date().toISOString()};}
     else if(quotes[c]){
      const z=quotes[c];
-     for(const k of ['prevClose','open','high','low','volume','time','date'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
+     for(const k of ['prevClose','open','high','low','volume'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
      if(!(z.last>0)&&q.last>0)z.last=q.last;
      if(officialQuoteDay(q.date)===today&&validSessionRange({...z,high:q.high,low:q.low})){z.high=q.high;z.low=q.low;z.rangeSource='TWSE MIS';}
      z.source=z.source.includes('Yahoo台灣')?z.source+'＋TWSE欄位補全':z.source.includes('Anue')?'Anue 鉅亨＋TWSE欄位補全':'TWSE MIS fallback';
@@ -621,7 +606,7 @@ async function liveEtf4Fetch(){
   if(!quotes[c])quotes[c]={...lg.q,source:(lg.q.source||'即時')+'｜last-good緩衝',lastGoodFallback:true};
   else{
    const z=quotes[c],q=lg.q;
-   for(const k of ['last','prevClose','open','high','low','volume','time','date'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
+   for(const k of ['last','prevClose','open','high','low','volume'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
    z.source=(z.source||q.source||'即時')+'｜last-good欄位緩衝';z.lastGoodFallback=true;
    // If the current transport supplied a fresh last, keep its fresh timestamp; otherwise preserve the old timestamp.
    if(!(z.serverFetchedAt&&Number(z.last)>0))z.serverFetchedAt=q.serverFetchedAt;
@@ -2686,7 +2671,7 @@ async function buyModel(){
  const marketFieldsOk=!!(ld?.market?.last>0&&(!openRequired||ld.realtime!==false));
  const marketFresh=marketFieldsOk&&Number.isFinite(marketAgeMs)&&marketAgeMs<90000;
  const quoteStatus=Object.fromEntries(ETF.map(c=>{const q=etfLd?.quotes?.[c]||{},qat=Date.parse(q.serverFetchedAt||etfLd?.fetchedAt||0),ageMs=qat?Date.now()-qat:Infinity;
-  const fieldsOk=Number(q.last)>0&&Number(q.prevClose)>0&&(!openRequired||(Number(q.open)>0&&q.openVerified===true)),ok=fieldsOk&&ageMs>=0&&ageMs<90000;
+  const fieldsOk=Number(q.last)>0&&Number(q.prevClose)>0&&(!openRequired||(Number(q.open)>0&&q.openVerified===true)),ok=fieldsOk&&ageMs>=0&&ageMs<90000&&(!twMarketOpenNow()||(q.providerTimeVerified===true&&q.date===ymdTaipei()&&!q.lastGoodFallback&&Number.isFinite(Date.parse(q.time))&&Date.now()-Date.parse(q.time)>=-30000&&Date.now()-Date.parse(q.time)<=90000));
   return[c,{ok,fieldsOk,rangeVerified:q.rangeVerified===true,providerAgeMs:q.time?Date.now()-Date.parse(q.time):null,ageMs:Number.isFinite(ageMs)?ageMs:null,last:Number(q.last)||null,prevClose:Number(q.prevClose)||null,rawPrevClose:Number(q.rawPrevClose)||null,effectivePrevClose:Number(q.effectivePrevClose)||null,referenceSource:q.referenceSource||null,referenceReliable:q.referenceReliable!==false,corporateActionAdjusted:!!q.corporateActionAdjusted,corporateActionReferenceMissing:!!q.corporateActionReferenceMissing,corporateAction:q.corporateAction||null,open:Number(q.open)||null,openSource:q.openSource||null,openVerified:q.openVerified===true,source:q.source||null,lastGoodFallback:!!q.lastGoodFallback}]}));
  const etfQuotesOk=ETF.every(c=>quoteStatus[c].ok);
  const etfFresh=etfQuotesOk;
