@@ -1,0 +1,14 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {step}=require('./shadow-state-v2');
+const date=i=>new Date(Date.UTC(2020,0,i+1)).toISOString().slice(0,10);
+const event=(i,extra={})=>({code:'0050',date:date(i),signalDate:date(i-1),previousSession:date(i-1),verified:true,open:100,signal:false,fast:false,slow:false,...extra});
+let s=step(null,event(1,{signal:true}));
+assert.equal(s.status,'WAIT_REENTRY');assert.equal(s.sales,1);assert.equal(s.tradeAllowed,false);
+const before=JSON.stringify(s);
+assert.equal(step(s,event(1)).blocked,true);assert.equal(step(s,event(2,{verified:false})).blocked,true);assert.equal(step(s,event(3)).blocked,true);assert.equal(JSON.stringify(s),before);
+s=step(s,event(2,{fast:true,open:90}));assert.equal(s.status,'PARTIAL_REENTRY');
+s=step(s,event(3,{fast:true}));assert.equal(s.status,'PARTIAL_REENTRY');
+s=step(s,event(4,{slow:true}));assert.equal(s.status,'COMPLETED');assert.equal(s.cash,0);assert.equal(s.buys,1);
+let t=step(null,event(1,{signal:true}));for(let i=2;i<=60;i++)t=step(t,event(i));assert.equal(t.status,'WAIT_REENTRY');t=step(t,event(61));assert.equal(t.status,'COMPLETED');assert.equal(t.tradeAllowed,false);
+console.log('Shadow state regression PASS');
