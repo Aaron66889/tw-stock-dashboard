@@ -536,10 +536,11 @@ async function liveEtf4Fetch(){
  // trading day, including after 13:30. Without it the official first-layer
  // cap can silently disappear when Anue omits its opening-price field.
  const openRequiredToday=twAfterCashOpenNow();
- const needMis=ETF.filter(c=>!(quotes[c]?.last>0)||!(quotes[c]?.prevClose>0)||(openRequiredToday&&!verifiedEtfOpen(c,today)));
+ const needMis=ETF.filter(c=>!(quotes[c]?.last>0)||!(quotes[c]?.prevClose>0)||(openRequiredToday&&(!verifiedEtfOpen(c,today)||!validSessionRange(quotes[c]))));
  if(needMis.length){
   try{
-   const ex=needMis.map(c=>'tse_'+c+'.tw').join('|'),rows=(await deadline(mis(ex),1800,null))?.msgArray||[],by={};
+   const ex=needMis.map(c=>'tse_'+c+'.tw').join('|'),response=await deadline(mis(ex),5500,null),rows=response?.msgArray||[],by={};
+   if(!response)errors.push('TWSE MIS field fill: timeout');
    for(const x of rows){const q=parseMis(x);if(ETF.includes(q.ticker)){
     by[q.ticker]=q;
     if(openRequiredToday&&officialQuoteDay(q.date)===today&&q.open>0)
@@ -552,6 +553,7 @@ async function liveEtf4Fetch(){
      const z=quotes[c];
      for(const k of ['prevClose','open','high','low','volume','time','date'])if(!(Number(z[k])>0)&&z[k]!==0&&q[k]!=null)z[k]=q[k];
      if(!(z.last>0)&&q.last>0)z.last=q.last;
+     if(officialQuoteDay(q.date)===today&&validSessionRange({...z,high:q.high,low:q.low})){z.high=q.high;z.low=q.low;z.rangeSource='TWSE MIS';}
      z.source=z.source.includes('Yahoo台灣')?z.source+'＋TWSE欄位補全':z.source.includes('Anue')?'Anue 鉅亨＋TWSE欄位補全':'TWSE MIS fallback';
     }
    }
@@ -591,7 +593,7 @@ async function liveEtf4Fetch(){
      if(!z.openVerified)z.open=Number(y.open);
      if(validSessionRange({...z,high:y.high,low:y.low})){z.high=Number(y.high);z.low=Number(y.low);z.rangeSource='Yahoo Finance 1m/meta';}
      if(!(Number(z.prevClose)>0)&&Number(y.prevClose)>0)z.prevClose=Number(y.prevClose);
-     if(!z.openVerified){z.openSource='Yahoo Finance 1m/meta（當日時間核對）';z.openVerified=true;}
+     if(!z.openVerified){z.openSource='Yahoo Finance 1m/meta（當日時間核對）';z.openVerified=true;storeVerifiedEtfOpen(c,today,z.open,z.openSource);}
      z.source=(z.source||'ETF live')+'＋Yahoo開盤補全';
     }
    }catch(e){errors.push('Yahoo ETF open fill: '+(e.message||String(e)))}
