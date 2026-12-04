@@ -4893,6 +4893,10 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/history-warm'){const code=u.searchParams.get('code'),all=u.searchParams.get('all')==='1';if(all)ETF.forEach(c=>enqueueHistory(c,false));else if(ETF.includes(code))enqueueHistory(code,true);return send(res,200,{ok:true,status:'WARMING',history:ETF.map(historyProgress)});}
  if(u.pathname==='/api/preopen-snapshot')return send(res,200,{ok:true,build:BUILD,day:ymdTaipei(),snapshot:getPreopenSnapshot(),generatedAt:new Date().toISOString()});
  if(u.pathname==='/api/validation')return safeApi(res,'validation',()=>validationReport(u.searchParams.get('deep')==='1'));
+ if(u.pathname==='/api/research-taiex-export'){
+  if(req.method!=='GET')return send(res,405,{ok:false,error:'GET only'});
+  return safeApi(res,'research-taiex-export',()=>cachedSingleFlight('research:taiex-export',6*60*60*1000,taiexLongHistory));
+ }
  if(u.pathname==='/api/research-history-export'){
   if(req.method!=='GET')return send(res,405,{ok:false,error:'GET only'});
   const code=u.searchParams.get('code');
