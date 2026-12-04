@@ -2163,12 +2163,13 @@ async function yuantaOfficialConstituents(code){
   const asOf=parseISODate(early.date)||ymdTaipei();
   return saveConstituentLastGood({code,asOf,effectiveDate:asOf,items:early.items.slice(0,expected),complete:true,expected,officialOnly:true,thirdParty:false,source:'元大投信官方 StkWeights 即時完整清單',sourceUrl:early.url,historicalAvailable:false,note:`元大官方 StkWeights 即時完整解析 ${early.items.length}/${expected} 檔。`,attempts});
  }
- const [official,visible,money,pocket,pcf]=await Promise.all([officialP,visibleP,moneyP,pocketP,pcfP]);
+ const official=early||await officialP;
  if(official?.items?.length>=expected){
   const asOf=parseISODate(official.date)||ymdTaipei();
   return saveConstituentLastGood({code,asOf,effectiveDate:asOf,items:official.items.slice(0,expected),complete:true,expected,officialOnly:true,thirdParty:false,source:'元大投信官方 StkWeights 即時完整清單',sourceUrl:official.url,historicalAvailable:false,note:`元大官方 StkWeights 即時完整解析 ${official.items.length}/${expected} 檔。`,attempts});
  }
 
+ const [visible,money,pocket,pcf]=await Promise.all([visibleP,moneyP,pocketP,pcfP]);
  // No stale cloud snapshot is admitted here. Use only current live sources.
  const live=[money,pocket].filter(x=>x?.complete&&x.items?.length>=expected&&constituentDateAgeDays(x)<=5);
  let full=null,source='';
