@@ -73,15 +73,18 @@ function recoveryObservation(code,data,state,{day,nowMs=Date.now()}={}){
  if(!CODES.includes(code)||!validDay(day)||!TREND.quoteValid(q,day,nowMs)||data?.modelFreshByCode?.[code]!==true||m?.modelVariant!=='official'||m.referenceReliable===false||m.corporateActionReferenceMissing===true||!positive(m.price)||Math.abs(Number(m.price)-Number(q.last))>Math.max(.02,Number(q.last)*.0006)||!Number.isFinite(t)||!Number.isFinite(generated)||generated>nowMs+15000||nowMs-generated>110000)return {state,event:null};
  const blocked=m.hardVeto===true&&/至少兩項(?:獨立)?急殺/.test(String(m.hardVetoReason||''));
  const price=Number(q.last);
+ const pct=v=>positive(v?.last)&&positive(v?.prevClose)?round((v.last/v.prevClose-1)*100):null;
+ const b=data?.context?.breadth;
+ const market={marketPct:data.marketFresh===true?pct(data.market):null,tsmcPct:data.marketFresh===true?pct(data.tsmc):null,breadthRatio:b?.usableForModel===true&&finite(b.ratio)?Number(b.ratio):null,gateCount:finite(m.riskGate?.independent?.count)?Number(m.riskGate.independent.count):null};
  let s=state?.day===day?{...state}:null;
  if(!blocked)return {state:null,event:null};
- if(!s||t-s.lastTime>90000)s={day,firstTime:t,firstPrice:price,low:price,lowTime:t,lastTime:t,count:1,emitted:false};
+ if(!s||t-s.lastTime>90000)s={day,firstTime:t,firstPrice:price,low:price,lowTime:t,lastTime:t,count:1,emitted:false,initialMarket:market,lowMarket:market};
  else if(t<=s.lastTime)return {state:s,event:null};
- else {s.lastTime=t;s.count++;if(price<=s.low){s.low=price;s.lowTime=t;}}
+ else {s.lastTime=t;s.count++;if(price<=s.low){s.low=price;s.lowTime=t;s.lowMarket=market;}}
  const rebound=(price/s.low-1)*100;
  if(s.emitted||s.count<3||t-s.lowTime<120000||rebound<0.8)return {state:s,event:null};
  s.emitted=true;
- return {state:s,event:{id:'__GATE_RECOVERY_B_'+code+'_'+day.replaceAll('-',''),version:'gate-recovery-shadow-v1',code,day,observedAt:new Date(nowMs).toISOString(),quoteTime:q.time,price:round(price),observedLow:round(s.low),lowTime:new Date(s.lowTime).toISOString(),reboundPct:round(rebound),firstBlockedPrice:round(s.firstPrice),sampleCount:s.count,observationType:'RECOVERY_B',classification:'FORWARD_SHADOW_ONLY',thresholds:{minReboundPct:0.8,minSinceLowMs:120000,maxGapMs:90000},evidence:'OBSERVED_ETF_REBOUND_WHILE_CRASH_GATE_ACTIVE_NOT_FILL'}};
+ return {state:s,event:{id:'__GATE_RECOVERY_B_'+code+'_'+day.replaceAll('-',''),version:'gate-recovery-shadow-v1',code,day,observedAt:new Date(nowMs).toISOString(),quoteTime:q.time,price:round(price),observedLow:round(s.low),lowTime:new Date(s.lowTime).toISOString(),reboundPct:round(rebound),firstBlockedPrice:round(s.firstPrice),sampleCount:s.count,marketAtStart:s.initialMarket,marketAtLow:s.lowMarket,marketAtRecovery:market,marketRepair:Object.fromEntries(Object.keys(market).map(k=>[k,finite(market[k])&&finite(s.lowMarket?.[k])?round(market[k]-s.lowMarket[k]):null])),observationType:'RECOVERY_B',classification:'FORWARD_SHADOW_ONLY',thresholds:{minReboundPct:0.8,minSinceLowMs:120000,maxGapMs:90000},evidence:'OBSERVED_ETF_REBOUND_WHILE_CRASH_GATE_ACTIVE_NOT_FILL'}};
 }
 function eventId(code,day,layer){return'__GATE_BLOCKED_EVT_'+code+'_'+day.replaceAll('-','')+'_L'+layer}
 function evaluate(record,rows,today){
