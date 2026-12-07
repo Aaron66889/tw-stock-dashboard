@@ -2008,6 +2008,14 @@ function openManualTrade(code){
 }
 function closeModelTrade(){MODEL_ORDER_INTENT=null;$('modelTradeModal').classList.remove('on')}
 function saveModelTrade(){
+ // Pending orders are user-reported; a later fill cannot be certified by current market state.
+ const pendingIntent=MODEL_ORDER_INTENT?.orderState==='PENDING_USER_REPORTED'?MODEL_ORDER_INTENT:null;
+ if(pendingIntent&&$('mtTradeType').value==='model'){
+  const p=Number($('mtPrice').value),n=Number($('mtShares').value);
+  if(pendingIntent.day!==dayKey()||pendingIntent.code!==$('mtCode').value||pendingIntent.layer!==Number($('mtLayer').value)||!(p>0)||p>pendingIntent.limitPrice+1e-8||n!==pendingIntent.shares)return alert('請核對原委託與實際成交；目前僅支援全數成交，部分成交請先保留委託並勿重複登錄。');
+  if(!confirm('確認券商已全數成交？本筆保存原模型委託依據，但成交時風控未經獨立驗證，將列為自主成交並排除正式模型績效。'))return;
+  $('mtTradeType').value='manual';
+ }
  if(incidentModelDay()&&$('mtTradeType').value!=='manual')return alert(incidentModelNotice());
  const code=$('mtCode').value,price=Number($('mtPrice').value),shares=Number($('mtShares').value),mode=$('mtTradeType').value,manual=mode==='manual',trendMode=mode==='trend',tradeType=manual?'manual':'model',modelFamily=manual?'manual':trendMode?'trend':'reasonable',layer=(manual||trendMode)?null:Number($('mtLayer').value);
  if(!Number.isFinite(price)||price<=0||price>1e7||!Number.isSafeInteger(shares)||shares<=0||(!manual&&!trendMode&&![1,2,3].includes(layer)))return alert(manual?'請確認成交價與整數股數':trendMode?'請確認成交價與整數股數':'請確認成交價、整數股數與層級');
@@ -2027,6 +2035,7 @@ function saveModelTrade(){
   snapshot={modelFamily:manual?'manual':'reasonable',zones:x.m.layers.map(L=>({low:L.zone.low,high:L.zone.high,center:center(L.zone)})),confirmedSnapshots:x.m.layers.map(L=>L.confirmedZone?{zone:{low:L.confirmedZone.low,high:L.confirmedZone.high,center:center(L.confirmedZone)},at:L.confirmedAt||L.triggeredAt||null,price:L.confirmedPrice??null}:null),score:x.r.score,chaseRisk:x.r.chaseRisk,chaseWarningThreshold:x.r.chaseWarningThreshold??null,chaseHardThreshold:x.r.chaseHardThreshold??88,chaseCalibrationSource:x.r.chaseCalibration?.source||null,chaseCalibrationLockedDate:x.r.chaseCalibration?.lockedDate||null,chaseCalibrationLockStatus:x.r.chaseCalibration?.lockStatus||null,chaseCalibrationObservations:x.r.chaseCalibration?.observations??null,chaseCalibrationWalkForwardCount:x.r.chaseCalibration?.walkForwardCount??x.r.chaseCalibration?.walkForwardYears?.length??0,confirmationVersion:CONFIRM_RULE_VERSION,confirmationRule:LAYER_CONFIRM_RULES[layer?layer-1:0]||null,environmentScore:x.r.environmentScore,health:x.r.health||null,noBuyToday:!!x.r.noBuyToday,modelStatus:selectedLayerStatus||null,modelStatusText:signalText,executionAudit:manual?null:{selectedLayer:layer,selectedLayerStatus,activeLayerAtEntry:x.activeLayer+1,activeStatusAtEntry:x.activeStatus,gatePassed:!x.r.hardVeto&&!x.r.noBuyToday&&!x.m.layers[layer-1]?.gateBlocked,quoteAndModelFresh:officialExecutionSnapshotReady(code),minimumScore:maintainedScoreFloor(x.m.layers[layer-1],LAYER_CONFIRM_RULES[layer-1]),executionLow:Number.isFinite(x.m.layers[layer-1]?.executionLow)?x.m.layers[layer-1].executionLow:null,executionHigh:Number.isFinite(x.m.layers[layer-1]?.executionHigh)?x.m.layers[layer-1].executionHigh:null,observedPrice:Number.isFinite(x.px)?x.px:null,quoteObservationKey:liveObservationKey(code,x.r,x.px),modelFetchedAt:lastBuy?.fetchedAt||null,quoteReceivedAt:lastLive?.quotes?.[code]?.fetchTime||null,quoteServerFetchedAt:lastLive?.quotes?.[code]?.serverFetchedAt||null,confirmedAt:x.m.layers[layer-1]?.confirmedAt||null,gateBlockedReason:x.m.layers[layer-1]?.gateBlockedReason||null,recordedAt:new Date().toISOString()},priceVsFirstHighPct,night:lastNight?{last:lastNight.last,changePct:lastNight.changePct}:null,overseas:lastOverseas?.quotes?{NASDAQ:lastOverseas.quotes.NASDAQ?.changePct,SOX:lastOverseas.quotes.SOX?.changePct,TSM:lastOverseas.quotes.TSM?.changePct}:null,shadow:(()=>{const sx=shadowStatusFor(code);return sx?{zones:sx.m.layers.map(L=>({low:L.zone.low,high:L.zone.high,center:center(L.zone)})),confirmedSnapshots:sx.m.layers.map(L=>L.confirmedZone?{zone:{low:L.confirmedZone.low,high:L.confirmedZone.high,center:center(L.confirmedZone)},at:L.confirmedAt||L.triggeredAt||null,price:L.confirmedPrice??null}:null),status:sx.activeStatus,statusText:stageText(sx.activeStatus,sx.activeLayer+1),criticalGate:sx.r?.criticalGate||null,policy:sx.r?.shadowPolicy||null,confirmationVersion:SHADOW_CONFIRM_VERSION}:null})(),version:'V12.4',build:CLIENT_BUILD};
  }
  if(!manual&&!trendMode&&MODEL_ORDER_INTENT?.code===code&&MODEL_ORDER_INTENT?.layer===layer&&MODEL_ORDER_INTENT?.day===dayKey())snapshot.orderIntent={...MODEL_ORDER_INTENT};
+ if(pendingIntent&&manual){snapshot.orderIntent={...pendingIntent};snapshot.orderFillClassification='USER_REPORTED_MODEL_ORDER_FILL_UNVERIFIED';snapshot.orderFillRiskAtRecording=pendingOrderRisk(pendingIntent);}
  const trade={id:'mt_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),code,name:NAME[code],tradeType,modelFamily,layer,entryAt:new Date().toISOString(),entryDate:dayKey(),entryPrice:price,shares,snapshot,exitAt:null,exitPrice:null,perf:null};
  markModelTradeDirty(trade);MODEL_TRADES.push(trade);
  try{modelSyncSaveLocal()}
@@ -2043,6 +2052,7 @@ function saveModelTrade(){
   alert('成交紀錄已嘗試保存，但持股／待同步佇列未完整寫入。請先下載完整備份（含記憶體中的交易與佇列），並核對券商成交明細；不要重複登錄這筆交易。錯誤：'+(e.message||String(e)));
   return;
  }
+ if(pendingIntent&&manual&&!persistModelOrderIntent({...pendingIntent,orderState:'FILLED_USER_REPORTED',filledAt:new Date().toISOString(),tradeId:trade.id}))alert('成交已保存，但委託狀態保存失敗；請勿重複登錄。');
  closeModelTrade();renderModelTrades();renderHoldings();refreshModelTradePerformance();syncAllCloud(true);
  if(manual)addEvent(`${code} 已記錄自主買入（未觸發模型）：${shares}股 @ ${price.toFixed(2)}｜當下模型：${signalText}`,'trade');
  else if(trendMode)addEvent(`${code} 已記錄強勢加碼實戰並同步持股：${shares}股 @ ${price.toFixed(2)}｜${signalText}`,'trade');
