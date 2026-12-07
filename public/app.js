@@ -1924,7 +1924,15 @@ function fillTradeSnapshot(code,x,manual=false){
  $('mtSnapshot').innerHTML=`<b>當下模型快照：</b>① ${ztxt(x.m.layers[0].zone)}　② ${ztxt(x.m.layers[1].zone)}　③ ${ztxt(x.m.layers[2].zone)}<br>分數 ${x.r.score}/100｜防追高 ${x.r.chaseRisk}/100｜環境 ${x.r.environmentScore.toFixed(0)}｜成分健康 ${x.r.health?.usable?x.r.health.score+'/100':'未計分'}<br>模型狀態：${state}${gap==null?'':`｜現價較第一買點上緣 ${gap>=0?'+':''}${gap.toFixed(2)}%`}${shadowLine}${manual?'<br><b>本筆將標記為「自主買入」，不計入模型買入績效。</b>':''}`;
 }
 // Preserve the original permission at the time the user opens a model order.
+const MODEL_ORDER_INTENT_KEY='model-order-intents-v1';
 let MODEL_ORDER_INTENT=null;
+function readModelOrderIntents(){try{const v=JSON.parse(localStorage.getItem(MODEL_ORDER_INTENT_KEY)||'[]');return Array.isArray(v)?v.filter(e=>e&&e.day===dayKey()):[]}catch(_){return []}}
+function persistModelOrderIntent(intent){
+ const rows=readModelOrderIntents().filter(e=>e.code!==intent.code||e.layer!==intent.layer);
+ rows.push(intent);try{localStorage.setItem(MODEL_ORDER_INTENT_KEY,JSON.stringify(rows));return true}catch(_){return false}
+}
+function historicalOrderIntent(code,layer){return readModelOrderIntents().find(e=>e.code===code&&e.layer===layer)||null}
+
 function captureModelOrderIntent(code,layer,x){
  const L=x.m.layers[layer-1];
  return {code,layer,day:dayKey(),authorizedAt:new Date().toISOString(),score:x.r.score,executionLow:L.executionLow,executionHigh:L.executionHigh,confirmedAt:L.confirmedAt,observedPrice:x.px,quoteObservationKey:liveObservationKey(code,x.r,x.px),modelFetchedAt:lastBuy?.fetchedAt||null};
@@ -1938,9 +1946,11 @@ function openModelTrade(code,layer=1){
  if(!selected||!rule||!selected.confirmed||selected.gateBlocked||x.statuses?.[Number(layer)-1]!=='CONFIRMED_IN'||Number(x.r.score)<rule.minScore)
   return alert('第'+layer+'層尚未通過正式模型買入許可（包含確認狀態、執行價區、分數或Gate）；若自行買進，請記錄自主買入。');
  MODEL_ORDER_INTENT=captureModelOrderIntent(code,Number(layer),x);
+ if(!persistModelOrderIntent(MODEL_ORDER_INTENT))alert('原始授權僅暫存在此視窗，瀏覽器儲存失敗。');
  setTradeEntryMode('model');
  $('mtCode').value=code;$('mtPrice').value=Number(x.px).toFixed(2);$('mtShares').value='';$('mtLayer').value=String(layer);
  fillTradeSnapshot(code,x,false);
+ const intent=MODEL_ORDER_INTENT;const note=document.createElement('div');note.className='note';note.textContent='原始授權 '+new Date(intent.authorizedAt).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'})+'｜執行帶 '+fmt(intent.executionLow)+'～'+fmt(intent.executionHigh)+'｜已保存當日快照；非券商委託，仍須核對風控。';$('mtSnapshot').appendChild(note);
  $('modelTradeModal').classList.add('on')
 }
 function fillTrendTradeSnapshot(code,m){
