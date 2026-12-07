@@ -126,4 +126,21 @@ function summarize(events){
  return{events:all.length,byCode,
   byHorizon:Object.fromEntries([5,20,60].map(h=>[h,metrics(all,h)]))};
 }
-module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,clearanceObservation,eventId,evaluate,metrics,summarize};
+// Same-day matched cohort, first A observation only; C is clearance proxy.
+function matchedRecovery(raw,bRows,cRows,hist,today){
+ const groups=new Map();
+ for(const e of raw||[]){if(!CODES.includes(e.code)||!validDay(e.day)||!positive(e.price))continue;const k=e.code+'|'+e.day,old=groups.get(k);if(!old||Date.parse(e.observedAt)<Date.parse(old.observedAt))groups.set(k,e);}
+ const events=Array.from(groups.values(),a=>{
+  const match=rows=>(rows||[]).filter(e=>e.code===a.code&&e.day===a.day&&positive(e.price)&&Date.parse(e.quoteTime||e.observedAt)>Date.parse(a.quoteTime||a.observedAt)).sort((x,y)=>Date.parse(x.observedAt)-Date.parse(y.observedAt))[0]||null;
+  const b=match(bRows),c=match(cRows),rows=hist[a.code];
+  const outcomes=Object.fromEntries(Object.entries({a,b,c}).map(([k,e])=>[k,e&&rows?TREND.outcome(e.price,a.day,null,rows,today):null]));
+  return {code:a.code,day:a.day,a,b,c,outcomes};
+ });
+ const byHorizon={};
+ for(const h of [5,20,60]){
+  const matched=events.filter(e=>['a','b','c'].every(k=>finite(e.outcomes[k]?.horizons?.[h]?.netReturnPct))&&new Set(['a','b','c'].map(k=>e.outcomes[k].horizons[h].maturedOn)).size===1);
+  byHorizon[h]={matched:matched.length,byGroup:Object.fromEntries(['a','b','c'].map(k=>[k,metrics(matched.map(e=>({outcome:e.outcomes[k]})),h)])),meanBMinusA:round(mean(matched.map(e=>e.outcomes.b.horizons[h].netReturnPct-e.outcomes.a.horizons[h].netReturnPct))),meanCMinusA:round(mean(matched.map(e=>e.outcomes.c.horizons[h].netReturnPct-e.outcomes.a.horizons[h].netReturnPct)))};
+ }
+ return {cohortCount:events.length,bMatched:events.filter(e=>e.b).length,cMatched:events.filter(e=>e.c).length,allMatched:events.filter(e=>e.b&&e.c).length,byHorizon,events:events.slice(0,80),limitations:'同檔同日首筆A，B/C須在A之後；C僅Gate PASS代理。未配對樣本保留計數，完整配對績效有選擇偏誤，不代表全策略績效。'};
+}
+module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,clearanceObservation,matchedRecovery,eventId,evaluate,metrics,summarize};
