@@ -4202,8 +4202,9 @@ async function unifiedSimulationReport(){
   historicalError:historical.status==='rejected'?String(historical.reason?.message||historical.reason):null,
   forwardError:forward.status==='rejected'?String(forward.reason?.message||forward.reason):f?.officialSimulationForward?.error||f?.error||null,
   byCode:Object.fromEntries(ETF.map(code=>{const x=h?.results?.[code];return [code,{
+   priceCore:(()=>{const ready=diskRead(readyFile(code)),v=ready?.validation;const b=v?cache.get(`bt:r370:${code}:${v.last||'na'}:${v.rows||ready.rows?.length}`)?.v:null;return b?{status:b.status,scope:b.scope,source:b.source,firstDate:b.firstDate,lastDate:b.lastDate,metrics:b.slices?.full||null,basis:'歷史L1觸價代理毛報酬，非正式確認；僅完整60日樣本'}:{status:'NOT_CACHED',progress:historyProgress(code),basis:'沿用既有回測快取，不額外啟動重型回測'}})(),
    historical:{status:x?.status||'UNAVAILABLE',source:x?.source||null,historyOfficial:x?.historyOfficial??null,marketProxySource:x?.marketProxySource||null,data:x?.data||null,summary:x?.summary||null},
-   forward:{summary:f?.officialSimulationForward?.summary?.byCode?.[code]||null,observation:f?.scanStatus?.officialSimByCode?.[code]||null}
+   forward:{summary:f?.officialSimulationForward?.error?null:f?.officialSimulationForward?.summary?.byCode?.[code]||null,observation:f?.scanStatus?.officialSimByCode?.[code]||null}
   }]})),
   methodology:{historical:'日K急跌與反彈代理，次日開盤進場；非正式三層訊號',forward:'實際盤中正式確認研究觀測；非券商成交',comparison:'分開呈現，不合併樣本、勝率或宣稱同策略優劣；歷史持有期含進場日，前瞻持有期排除進場日',costPct:0.385}};
 }
