@@ -4038,12 +4038,17 @@ const GATE_LEDGER_STATUS={lastAttemptAt:null,lastSuccessAt:null,error:null,lastW
 let GATE_LEDGER_SCANNING=false;
 let GATE_LEDGER_PREVIOUS=null;
 const GATE_CROSS_PENDING=new Map();
+const GATE_RECOVERY_STATE=new Map();
 async function gateLedgerRows(){
  if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY))return[];
  const rows=await supabaseRest('model_trades?code=eq.'+encodeURIComponent(GATE_LEDGER.RECORD_CODE)+
   '&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
  return(rows||[]).map(r=>r.payload).filter(p=>p?.version===GATE_LEDGER.VERSION&&
   ETF.includes(p.code)&&p.id===GATE_LEDGER.eventId(p.code,p.day,p.layer));
+}
+async function gateRecoveryRows(){
+ const rows=await supabaseRest('model_trades?code=eq.__GATE_RECOVERY_B__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
+ return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='gate-recovery-shadow-v1'&&ETF.includes(p.code)&&p.observationType==='RECOVERY_B');
 }
 async function gateCrossRows(){
  const rows=await supabaseRest('model_trades?code=eq.__GATE_CROSS__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
@@ -4077,6 +4082,11 @@ async function gateLedgerScan(){
  const previous=GATE_LEDGER_PREVIOUS;
  if(data?.fetchedAt&&data.fetchedAt!==previous?.fetchedAt){
   if(previous)for(const code of ETF)for(const candidate of GATE_LEDGER.crossingCandidates(code,previous,data,{day:clock.day,nowMs:now}))GATE_CROSS_PENDING.set(candidate.id,candidate);
+  for(const code of ETF){
+   const result=GATE_LEDGER.recoveryObservation(code,data,GATE_RECOVERY_STATE.get(code),{day:clock.day,nowMs:now});
+   GATE_RECOVERY_STATE.set(code,result.state);
+   if(result.event&&!GATE_CROSS_PENDING.has(result.event.id))GATE_CROSS_PENDING.set(result.event.id,result.event);
+  }
   GATE_LEDGER_PREVIOUS=data;
  }
  for(const [id,c] of GATE_CROSS_PENDING)if(c.day!==clock.day)GATE_CROSS_PENDING.delete(id);
@@ -4087,7 +4097,7 @@ async function gateLedgerScan(){
    ...GATE_DEDUP.observationCandidates(...args).map(candidate=>({candidate,storageCode:GATE_DEDUP.RECORD_CODE}))
   ];
  });
- candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:'__GATE_CROSS__'})));
+ candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:candidate.observationType==='RECOVERY_B'?'__GATE_RECOVERY_B__':'__GATE_CROSS__'})));
  GATE_LEDGER_STATUS.lastObservationAt=new Date(now).toISOString();
  GATE_LEDGER_STATUS.candidateCount=candidates.length;
  if(!candidates.length){GATE_LEDGER_STATUS.phase='NO_CANDIDATES';return;}
@@ -4115,7 +4125,7 @@ async function gateLedgerReport(){
  const storageReady=!!(SUPABASE_URL&&SUPABASE_SECRET_KEY),today=ymdTaipei();
  if(!storageReady)return{ok:true,storageReady:false,version:GATE_LEDGER.VERSION,
   error:'Supabase未設定，未啟用持久化觀察',summary:GATE_LEDGER.summarize([]),events:[]};
- const [raw,rawDedup,crossResult]=await Promise.all([gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
+ const [raw,rawDedup,crossResult,recoveryResult]=await Promise.all([gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
  const codes=[...new Set([...raw,...rawDedup].map(x=>x.code))],hist={};
  await Promise.all(codes.map(async code=>{
   const h=await deadline(etfHistory(code).catch(()=>null),8000,null);
@@ -4130,6 +4140,7 @@ async function gateLedgerReport(){
   sampleWindow:'最近最多500筆，依首次盤中觀測時間排序；不是全市場完整樣本',
   scanStatus:{...GATE_LEDGER_STATUS},eventCount:evaluated.length,
   summary:GATE_LEDGER.summarize(evaluated),events:evaluated.slice(0,80),
+  recoveryForward:{eventCount:recoveryResult.error?null:recoveryResult.events.length,error:recoveryResult.error,events:recoveryResult.events.slice(0,80),label:'B組ETF止跌觀測，非正式交易訊號'},
   crossingForward:{eventCount:crossResult.error?null:crossResult.events.length,error:crossResult.error,byCode:Object.fromEntries(ETF.map(code=>[code,Object.fromEntries([1,2,3].map(layer=>['L'+layer,crossResult.events.filter(e=>e.code===code&&e.layer===layer).length]))])),events:crossResult.events.slice(0,80),label:'快速穿越觀測，非成交，不納入原始績效'},
   dedupForward:{version:GATE_DEDUP.VERSION,eventCount:evaluatedDedup.length,
    summary:GATE_LEDGER.summarize(evaluatedDedup),events:evaluatedDedup.slice(0,50),
