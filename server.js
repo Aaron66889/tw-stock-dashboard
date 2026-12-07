@@ -4142,6 +4142,10 @@ function observeGateResearch(data=RUNTIME.bm,clock=taipeiClock(),now=Date.now())
    if(result.event&&!GATE_CROSS_PENDING.has(result.event.id))GATE_CROSS_PENDING.set(result.event.id,result.event);
   }
   GATE_LEDGER_PREVIOUS=data;
+  if(!GATE_LEDGER_STATUS.lastHeartbeatLog||now-GATE_LEDGER_STATUS.lastHeartbeatLog>=60000){
+   GATE_LEDGER_STATUS.lastHeartbeatLog=now;
+   console.info('[OFFICIAL-SIM-HEARTBEAT]',JSON.stringify({fetchedAt:data.fetchedAt,byCode:Object.fromEntries(ETF.map(code=>[code,{fresh:data.modelFreshByCode?.[code]===true,quoteTime:data.quotes?.[code]?.time||null,observation:GATE_LEDGER_STATUS.officialSimByCode?.[code]||null}])),pending:[...GATE_CROSS_PENDING.values()].filter(e=>e.observationType==='OFFICIAL_SIM').length,error:GATE_LEDGER_STATUS.officialSimError||null}));
+  }
  }
 
 }
