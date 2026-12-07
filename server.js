@@ -4068,12 +4068,12 @@ function officialSimObserve(code,data,day,now){
  const p=m.firstLayerCalibration?.sessionOpenPolicy,ceiling=Number(p?.active&&Number(p.maxFirstZoneHigh)>0?p.maxFirstZoneHigh:q.open);
  if(!(ceiling>0)||!m.history||![m.raw?.first,m.raw?.second,m.raw?.third].every(z=>Number(z?.low)>0&&Number(z?.high)>=Number(z?.low)))return [];
  const old=OFFICIAL_SIM_STATE.get(code);
- if(old?.day===day&&qt<=old.qt)return [];
+ if(old?.day===day&&qt<old.qt)return [];
  const prior=old?.day===day&&qt-old.qt<=90000?old.model:null;
- const result=OFFICIAL_SIM.step({code,r:m,quote:q,prior,nowMs:qt,sessionOpen:true,executionFresh:true,ceiling,noSignalDays:0});
+ const result=OFFICIAL_SIM.step({code,r:m,quote:q,prior,nowMs:qt,sessionOpen:true,executionFresh:true,ceiling,noSignalDays:0,recheck:old?.day===day&&qt===old.qt});
  if(!result)return [];
  OFFICIAL_SIM_STATE.set(code,{day,qt,model:result.model});
- GATE_LEDGER_STATUS.officialSimByCode={...GATE_LEDGER_STATUS.officialSimByCode,[code]:{day,quoteTime:q.time,observedAt:new Date(now).toISOString(),score:m.score,hardVeto:!!m.hardVeto,permissions:result.permissions,continuity:!!prior}};
+ GATE_LEDGER_STATUS.officialSimByCode={...GATE_LEDGER_STATUS.officialSimByCode,[code]:{day,quoteTime:q.time,modelTime:data.fetchedAt,observedAt:new Date(now).toISOString(),score:m.score,hardVeto:!!m.hardVeto,permissions:result.permissions,continuity:!!prior}};
  return result.permissions.flatMap((allowed,i)=>allowed?[{id:'__OFFICIAL_SIM_'+code+'_'+day.replaceAll('-','')+'_L'+(i+1),version:'official-sim-v1',code,day,layer:i+1,price:Number(q.last),observedAt:new Date(now).toISOString(),quoteTime:q.time,observationType:'OFFICIAL_SIM',classification:'SERVER_REPLAY_SHADOW_ONLY',executionLow:result.model.layers[i].executionLow,executionHigh:result.model.layers[i].executionHigh,officialScore:m.score}]:[]);
 }
 
@@ -4192,10 +4192,22 @@ async function officialSimRows(){
  const rows=await supabaseRest('model_trades?code=eq.__OFFICIAL_SIM__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
  return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='official-sim-v1'&&ETF.includes(p.code)&&p.observationType==='OFFICIAL_SIM');
 }
+function currentOfficialSimObservation(code,clock=taipeiClock(),now=Date.now()){
+ const observed=GATE_LEDGER_STATUS.officialSimByCode?.[code];
+ if(!observed||observed.day!==clock.day||!TREND_LEDGER.activeTradingWindow(clock))return null;
+ const data=RUNTIME.bm,q=data?.quotes?.[code],model=data?.models?.[code];
+ const fresh=[q?.time,data?.fetchedAt,observed.observedAt].every(time=>{
+  const at=Date.parse(time||'');
+  return Number.isFinite(at)&&now-at<=90000&&at<=now+15000;
+ });
+ const matches=observed.quoteTime===q?.time&&observed.modelTime===data?.fetchedAt;
+ if(fresh&&matches&&data.modelFreshByCode?.[code]===true&&TREND_LEDGER.quoteValid(q,clock.day,now))return observed;
+ return {...observed,hardVeto:model?.hardVeto??null,permissions:[false,false,false],stale:true};
+}
 async function unifiedSimulationReport(){
  const [historical,forward]=await Promise.allSettled([
-  cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport),
-  cached('gate-blocked-forward:v1',30000,gateLedgerReport)
+  cachedSingleFlight('crash-gate-lab:v1',30*60*1000,crashGateLabReport),
+  cachedSingleFlight('gate-blocked-forward:v1',30000,gateLedgerReport)
  ]);
  const h=historical.status==='fulfilled'?historical.value:null,f=forward.status==='fulfilled'?forward.value:null;
  return {ok:!!(h?.ok||f?.ok),version:'unified-simulation-v1',asOf:ymdTaipei(),generatedAt:new Date().toISOString(),
@@ -4204,7 +4216,7 @@ async function unifiedSimulationReport(){
   byCode:Object.fromEntries(ETF.map(code=>{const x=h?.results?.[code];return [code,{
    priceCore:(()=>{const ready=diskRead(readyFile(code)),v=ready?.validation;const b=v?cache.get(`bt:r370:${code}:${v.last||'na'}:${v.rows||ready.rows?.length}`)?.v:null;return b?{status:b.status,scope:b.scope,source:b.source,firstDate:b.firstDate,lastDate:b.lastDate,metrics:b.slices?.full||null,basis:'歷史L1觸價代理毛報酬，非正式確認；僅完整60日樣本'}:{status:'NOT_CACHED',progress:historyProgress(code),basis:'沿用既有回測快取，不額外啟動重型回測'}})(),
    historical:{status:x?.status||'UNAVAILABLE',source:x?.source||null,historyOfficial:x?.historyOfficial??null,marketProxySource:x?.marketProxySource||null,data:x?.data||null,summary:x?.summary||null},
-   forward:{summary:f?.officialSimulationForward?.error?null:f?.officialSimulationForward?.summary?.byCode?.[code]||null,observation:f?.scanStatus?.officialSimByCode?.[code]||null}
+   forward:{summary:f?.officialSimulationForward?.error?null:f?.officialSimulationForward?.summary?.byCode?.[code]||null,observation:null}
   }]})),
   methodology:{historical:'日K急跌與反彈代理，次日開盤進場；非正式三層訊號',forward:'實際盤中正式確認研究觀測；非券商成交',comparison:'分開呈現，不合併樣本、勝率或宣稱同策略優劣；歷史持有期含進場日，前瞻持有期排除進場日',costPct:0.385}};
 }
@@ -5082,13 +5094,18 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/buy-model')return safeApi(res,'buy-model',async()=>{const d=await deadline(cachedSingleFlight('buymodel',8000,buyModel),21000,null);return d||{ok:false,status:'TIMEOUT',source:'buy-model',error:'模型外部資料逾時；不阻塞頁面，30秒後自動重試',fetchedAt:new Date().toISOString()}});
  if(u.pathname==='/api/trend-entry')return safeApi(res,'trend-entry',()=>cached('trend-entry',30000,trendEntryModel));
  if(u.pathname==='/api/trend-ab-forward'&&req.method==='GET')return safeApi(res,'trend-ab-forward',()=>cached('trend-ab-forward',20000,trendLedgerReport));
- if(u.pathname==='/api/unified-simulation'&&req.method==='GET')return safeApi(res,'unified-simulation',()=>cachedSingleFlight('unified-simulation:v1',60000,unifiedSimulationReport));
- if(u.pathname==='/api/gate-blocked-forward'&&req.method==='GET')return safeApi(res,'gate-blocked-forward',()=>cached('gate-blocked-forward:v1',30000,gateLedgerReport));
+ if(u.pathname==='/api/unified-simulation'&&req.method==='GET')return safeApi(res,'unified-simulation',async()=>{
+  const report=await cachedSingleFlight('unified-simulation:v1',60000,unifiedSimulationReport);
+  return {...report,byCode:Object.fromEntries(ETF.map(code=>[code,{
+   ...report.byCode[code],forward:{...report.byCode[code].forward,observation:currentOfficialSimObservation(code)}
+  }]))};
+ });
+ if(u.pathname==='/api/gate-blocked-forward'&&req.method==='GET')return safeApi(res,'gate-blocked-forward',()=>cachedSingleFlight('gate-blocked-forward:v1',30000,gateLedgerReport));
  if(u.pathname==='/api/etf-history'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'etf-history',()=>ETF.includes(code)?etfHistory(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-dashboard'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-dashboard',()=>ETF.includes(code)?constituentDashboard(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituents'){const code=u.searchParams.get('code')||'0050',date=u.searchParams.get('date')||null;return safeApi(res,'constituents',()=>ETF.includes(code)?constituents(code,date):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-health'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-health',()=>ETF.includes(code)?constituentHealth(code):Promise.resolve({ok:false,error:'unsupported code'}))}
- if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
+ if(u.pathname==='/api/crash-gate-lab'&&req.method==='GET')return safeApi(res,'crash-gate-lab',()=>cachedSingleFlight('crash-gate-lab:v1',30*60*1000,crashGateLabReport));
  if(/^\/api\/sell-(?:research|trade-replay)(?:-v\d+)?$/.test(u.pathname))return send(res,503,{ok:false,status:'RESEARCH_PAUSED',reason:'正式行情服務修復期間暫停賣點研究'});
  if(u.pathname==='/api/sell-trade-replay-v11'&&req.method==='GET')return safeApi(res,'sell-trade-replay-v11',()=>sellTradeReplayV11(u.searchParams.get('date')||'',Number(u.searchParams.get('shares')),Number(u.searchParams.get('proceeds'))));
  if(u.pathname==='/api/sell-trade-replay-v10'&&req.method==='GET')return safeApi(res,'sell-trade-replay-v10',()=>sellTradeReplayV10(u.searchParams.get('date')||'',Number(u.searchParams.get('shares')),Number(u.searchParams.get('proceeds'))));

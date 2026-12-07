@@ -54,7 +54,7 @@ function markOfficialConfirmed(code,L,z,px,nowIso,observationKey,atr,i,reason){
  L.confirmationReason=`${reason}｜成交容許帶 ${L.executionLow.toFixed(2)}～${L.executionHigh.toFixed(2)}`;
 }
 
-function step({code,r,quote,prior=null,nowMs,sessionOpen,executionFresh,ceiling,noSignalDays=0}){
+function step({code,r,quote,prior=null,nowMs,sessionOpen,executionFresh,ceiling,noSignalDays=0,recheck=false}){
  if(!r||r.error||!quote||!Number.isFinite(nowMs)||!Number.isFinite(Number(quote.last))||Number(quote.last)<=0||!Number.isFinite(ceiling)||ceiling<=0)return null;
  const STATE={models:{[code]:prior?JSON.parse(JSON.stringify(prior)):null},noSignalDays:{[code]:noSignalDays}};
  const lastLive={quotes:{[code]:quote}};
@@ -130,7 +130,12 @@ function step({code,r,quote,prior=null,nowMs,sessionOpen,executionFresh,ceiling,
  m.prevEnv=r.environmentScore;m.prevHealth=healthNow;m.lastPrice=px;if(observationKey)m.lastObservationKey=observationKey;m.lastAt=nowIso;STATE.models[code]=m;appendHistory(code,r,m,px)
 }
 
- updateOne(code,r);
+ if(recheck){
+  if(!prior)return null;
+  STATE.models[code].layers.forEach((L,i)=>{
+   if(L.confirmed)L.gateBlocked=!(executionFresh===true&&!r.hardVeto&&!r.noBuyToday&&r.score>=maintainedScoreFloor(L,LAYER_CONFIRM_RULES[i]));
+  });
+ }else updateOne(code,r);
  const model=STATE.models[code],px=Number(quote.last);
  return {model,permissions:model.layers.map((L,i)=>executionFresh===true&&sessionOpen===true&&!r.hardVeto&&!r.noBuyToday&&r.score>=maintainedScoreFloor(L,LAYER_CONFIRM_RULES[i])&&layerView(L,px)==='CONFIRMED_IN')};
 }
