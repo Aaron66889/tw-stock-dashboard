@@ -1933,6 +1933,18 @@ function persistModelOrderIntent(intent){
  rows.push(intent);try{localStorage.setItem(MODEL_ORDER_INTENT_KEY,JSON.stringify(rows));return true}catch(_){return false}
 }
 function historicalOrderIntent(code,layer){return readModelOrderIntents().find(e=>e.code===code&&e.layer===layer)||null}
+function recordPendingModelOrder(){
+ const intent=MODEL_ORDER_INTENT,price=Number($('mtPrice').value),shares=Number($('mtShares').value);
+ if(!intent||intent.day!==dayKey()||intent.code!==$('mtCode').value||intent.layer!==Number($('mtLayer').value))return alert('請重新開啟正式買入視窗。');
+ const x=statusFor(intent.code),L=x?.m?.layers?.[intent.layer-1];
+ if(!x||!officialExecutionSnapshotReady(intent.code)||x.r.hardVeto||x.r.noBuyToday||!L?.confirmed||L.gateBlocked||x.statuses[intent.layer-1]!=='CONFIRMED_IN')return alert('目前買入許可已暫停，請勿新掛單。');
+ if(!Number.isFinite(price)||!Number.isFinite(intent.executionLow)||!Number.isFinite(intent.executionHigh)||price<intent.executionLow||price>intent.executionHigh||!Number.isSafeInteger(shares)||shares<=0)return alert('請輸入執行帶內的限價及正整數股數。');
+ if(!confirm('確認你已自行向券商掛單？此操作只保存委託紀錄，不會送單或增加持股。'))return;
+ const pending={...intent,limitPrice:price,shares,orderState:'PENDING_USER_REPORTED',orderRecordedAt:new Date().toISOString()};
+ if(!persistModelOrderIntent(pending))return alert('委託紀錄保存失敗。');
+ MODEL_ORDER_INTENT=pending;alert('已保存等待成交紀錄；仍須自行確認券商委託及撤單狀態。');
+}
+
 
 function captureModelOrderIntent(code,layer,x){
  const L=x.m.layers[layer-1];
@@ -1946,12 +1958,13 @@ function openModelTrade(code,layer=1){
  const selected=x.m?.layers?.[Number(layer)-1],rule=LAYER_CONFIRM_RULES[Number(layer)-1];
  if(!selected||!rule||!selected.confirmed||selected.gateBlocked||x.statuses?.[Number(layer)-1]!=='CONFIRMED_IN'||Number(x.r.score)<maintainedScoreFloor(selected,rule))
   return alert('第'+layer+'層尚未通過正式模型買入許可（包含確認狀態、執行價區、分數或Gate）；若自行買進，請記錄自主買入。');
+ const existingIntent=historicalOrderIntent(code,Number(layer));if(existingIntent?.orderState==='PENDING_USER_REPORTED')return alert('此層已有待成交委託紀錄，請先核對券商狀態，避免覆蓋。');
  MODEL_ORDER_INTENT=captureModelOrderIntent(code,Number(layer),x);
  if(!persistModelOrderIntent(MODEL_ORDER_INTENT))alert('原始授權僅暫存在此視窗，瀏覽器儲存失敗。');
  setTradeEntryMode('model');
  $('mtCode').value=code;$('mtPrice').value=Number(x.px).toFixed(2);$('mtShares').value='';$('mtLayer').value=String(layer);
  fillTradeSnapshot(code,x,false);
- const intent=MODEL_ORDER_INTENT;const note=document.createElement('div');note.className='note';note.textContent='原始授權 '+new Date(intent.authorizedAt).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'})+'｜執行帶 '+fmt(intent.executionLow)+'～'+fmt(intent.executionHigh)+'｜已保存當日快照；非券商委託，仍須核對風控。';$('mtSnapshot').appendChild(note);
+ const intent=MODEL_ORDER_INTENT;const note=document.createElement('div');note.className='note';note.textContent='原始授權 '+new Date(intent.authorizedAt).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei'})+'｜執行帶 '+fmt(intent.executionLow)+'～'+fmt(intent.executionHigh)+'｜已保存當日快照；非券商委託，仍須核對風控。';$('mtSnapshot').appendChild(note);const pendingBtn=document.createElement('button');pendingBtn.type='button';pendingBtn.textContent='記錄已掛限價單（尚未成交）';pendingBtn.onclick=recordPendingModelOrder;$('mtSnapshot').appendChild(pendingBtn);
  $('modelTradeModal').classList.add('on')
 }
 function fillTrendTradeSnapshot(code,m){
