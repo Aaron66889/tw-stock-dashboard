@@ -4158,12 +4158,16 @@ async function gateLedgerScan(){
   RUNTIME.errors=[...(RUNTIME.errors||[]),'gate-ledger-scan:'+GATE_LEDGER_STATUS.error].slice(-20)}
  finally{GATE_LEDGER_SCANNING=false}
 }
+async function officialSimRows(){
+ const rows=await supabaseRest('model_trades?code=eq.__OFFICIAL_SIM__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
+ return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='official-sim-v1'&&ETF.includes(p.code)&&p.observationType==='OFFICIAL_SIM');
+}
 async function gateLedgerReport(){
  const storageReady=!!(SUPABASE_URL&&SUPABASE_SECRET_KEY),today=ymdTaipei();
  if(!storageReady)return{ok:true,storageReady:false,version:GATE_LEDGER.VERSION,
   error:'Supabase未設定，未啟用持久化觀察',summary:GATE_LEDGER.summarize([]),events:[]};
- const [simResult,c2Result,raw,rawDedup,crossResult,recoveryResult,clearanceResult]=await Promise.all([gateSimRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateC2Rows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateClearanceRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
- const codes=[...new Set([...raw,...rawDedup,...simResult.events].map(x=>x.code))],hist={};
+ const [officialResult,simResult,c2Result,raw,rawDedup,crossResult,recoveryResult,clearanceResult]=await Promise.all([officialSimRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateSimRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateC2Rows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateClearanceRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
+ const codes=[...new Set([...raw,...rawDedup,...simResult.events,...officialResult.events].map(x=>x.code))],hist={};
  await Promise.all(codes.map(async code=>{
   const h=await deadline(etfHistory(code).catch(()=>null),8000,null);
   hist[code]=Array.isArray(h?.rows)?h.rows:null;
@@ -4179,6 +4183,7 @@ async function gateLedgerReport(){
   summary:GATE_LEDGER.summarize(evaluated),events:evaluated.slice(0,80),
   matchedRecovery:recoveryResult.error||clearanceResult.error?null:GATE_LEDGER.matchedRecovery(raw,recoveryResult.events,clearanceResult.events,hist,today),
   matchedRecoveryFour:recoveryResult.error||clearanceResult.error||c2Result.error?null:GATE_LEDGER.matchedRecoveryFour(raw,recoveryResult.events,clearanceResult.events,c2Result.events,hist,today),
+  officialSimulationForward:{error:officialResult.error,eventCount:officialResult.error?null:officialResult.events.length,summary:GATE_LEDGER.summarize(officialResult.events.map(e=>hist[e.code]?GATE_LEDGER.evaluate(e,hist[e.code],today):{...e,outcome:null})),events:officialResult.events.slice(0,80),label:'後端正式確認重播研究，非實際成交，前端一致性待驗證；每檔每層每日首次觀測'},
   simulationForward:{error:simResult.error,eventCount:simResult.error?null:simResult.events.length,byThreshold:Object.fromEntries([0.5,0.8,1,1.5].map(t=>[String(t),GATE_LEDGER.summarize(simResult.events.filter(e=>e.thresholdPct===t).map(e=>hist[e.code]?GATE_LEDGER.evaluate(e,hist[e.code],today):{...e,outcome:null}))])),events:simResult.events.slice(0,80),label:'後端平行反彈模擬，非成交；僅已觀測進場績效'},
   confirmationForward:{eventCount:c2Result.error?null:c2Result.events.length,error:c2Result.error,events:c2Result.events.slice(0,80),label:'C2前端正式確認觀測，非成交'},
   clearanceForward:{eventCount:clearanceResult.error?null:clearanceResult.events.length,error:clearanceResult.error,events:clearanceResult.events.slice(0,80),label:'C組Gate解除觀測，非正式買入確認'},
