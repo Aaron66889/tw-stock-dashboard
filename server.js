@@ -4051,6 +4051,10 @@ async function gateClearanceRows(){
  const rows=await supabaseRest('model_trades?code=eq.__GATE_RECOVERY_C_CLEAR__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
  return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='gate-recovery-shadow-v1'&&ETF.includes(p.code)&&p.observationType==='RECOVERY_C_CLEAR');
 }
+async function gateC2Rows(){
+ const rows=await supabaseRest('model_trades?code=eq.__GATE_RECOVERY_C2__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
+ return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='gate-recovery-shadow-v1'&&ETF.includes(p.code)&&p.observationType==='RECOVERY_C2');
+}
 async function gateRecoveryRows(){
  const rows=await supabaseRest('model_trades?code=eq.__GATE_RECOVERY_B__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
  return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='gate-recovery-shadow-v1'&&ETF.includes(p.code)&&p.observationType==='RECOVERY_B');
@@ -4133,7 +4137,7 @@ async function gateLedgerReport(){
  const storageReady=!!(SUPABASE_URL&&SUPABASE_SECRET_KEY),today=ymdTaipei();
  if(!storageReady)return{ok:true,storageReady:false,version:GATE_LEDGER.VERSION,
   error:'Supabase未設定，未啟用持久化觀察',summary:GATE_LEDGER.summarize([]),events:[]};
- const [raw,rawDedup,crossResult,recoveryResult,clearanceResult]=await Promise.all([gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateClearanceRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
+ const [c2Result,raw,rawDedup,crossResult,recoveryResult,clearanceResult]=await Promise.all([gateC2Rows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateClearanceRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
  const codes=[...new Set([...raw,...rawDedup].map(x=>x.code))],hist={};
  await Promise.all(codes.map(async code=>{
   const h=await deadline(etfHistory(code).catch(()=>null),8000,null);
@@ -4149,6 +4153,8 @@ async function gateLedgerReport(){
   scanStatus:{...GATE_LEDGER_STATUS},eventCount:evaluated.length,
   summary:GATE_LEDGER.summarize(evaluated),events:evaluated.slice(0,80),
   matchedRecovery:recoveryResult.error||clearanceResult.error?null:GATE_LEDGER.matchedRecovery(raw,recoveryResult.events,clearanceResult.events,hist,today),
+  matchedRecoveryFour:recoveryResult.error||clearanceResult.error||c2Result.error?null:GATE_LEDGER.matchedRecoveryFour(raw,recoveryResult.events,clearanceResult.events,c2Result.events,hist,today),
+  confirmationForward:{eventCount:c2Result.error?null:c2Result.events.length,error:c2Result.error,events:c2Result.events.slice(0,80),label:'C2前端正式確認觀測，非成交'},
   clearanceForward:{eventCount:clearanceResult.error?null:clearanceResult.events.length,error:clearanceResult.error,events:clearanceResult.events.slice(0,80),label:'C組Gate解除觀測，非正式買入確認'},
   recoveryForward:{eventCount:recoveryResult.error?null:recoveryResult.events.length,error:recoveryResult.error,events:recoveryResult.events.slice(0,80),label:'B組ETF止跌觀測，非正式交易訊號'},
   crossingForward:{eventCount:crossResult.error?null:crossResult.events.length,error:crossResult.error,byCode:Object.fromEntries(ETF.map(code=>[code,Object.fromEntries([1,2,3].map(layer=>['L'+layer,crossResult.events.filter(e=>e.code===code&&e.layer===layer).length]))])),events:crossResult.events.slice(0,80),label:'快速穿越觀測，非成交，不納入原始績效'},
