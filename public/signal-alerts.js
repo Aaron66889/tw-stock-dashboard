@@ -155,6 +155,10 @@
    '｜僅通知，不代表下單';
   return emit(event.code,type,layer+' '+label,body,'buy');
  }
+ function observePendingOrder(intent,risk){
+ if(!intent||intent.orderState!=='PENDING_USER_REPORTED'||!ETF.includes(intent.code)||![1,2,3].includes(intent.layer)||intent.day!==nowDay()||!risk)return false;
+ return emit(intent.code,'ORDER_RISK_L'+intent.layer+'_'+intent.orderRecordedAt+'_'+risk.kind,'L'+intent.layer+' 未成交委託風險',risk.message+'｜原限價 '+fmt(intent.limitPrice)+' 元／'+intent.shares+' 股｜請自行核對券商，網站未撤單','buy');
+ }
  function observeTrend(data,live){
   if(!enabled||!marketOpen()||!data?.ok||!fresh(data.fetchedAt,90000))return;
   for(const code of ETF){
@@ -166,7 +170,7 @@
    emit(code,'TREND_A','強勢加碼A版成立','現價 '+fmt(px)+'元｜執行帶 '+fmt(lv.entryLow)+'～'+fmt(lv.entryHigh)+'元｜最高追價 '+fmt(lv.maxChase)+'元｜A版'+fmt(m.score)+'分｜B版 '+b+'。請重新確認行情。','trendBuyPage');
   }
  }
- root.SignalAlerts={enable,toggleSound,test,monitoring:()=>enabled,observeLayers,observeTrend,observeExecutionTransition,render,marketOpen};
+ root.SignalAlerts={enable,toggleSound,test,monitoring:()=>enabled,observeLayers,observeTrend,observeExecutionTransition,observePendingOrder,render,marketOpen};
  if(root.addEventListener)root.addEventListener('storage',e=>{if(e.key===KEY){const v=read(KEY,{enabled:false,sound:true});enabled=v.enabled===true;sound=v.sound!==false;render()}if(e.key===SEEN){seen=read(SEEN,{})}});
  prune();
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',render);else render();
