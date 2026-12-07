@@ -4088,10 +4088,13 @@ async function gateLedgerScan(){
   ];
  });
  candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:'__GATE_CROSS__'})));
- if(!candidates.length)return;
+ GATE_LEDGER_STATUS.lastObservationAt=new Date(now).toISOString();
+ GATE_LEDGER_STATUS.candidateCount=candidates.length;
+ if(!candidates.length){GATE_LEDGER_STATUS.phase='NO_CANDIDATES';return;}
  GATE_LEDGER_SCANNING=true;GATE_LEDGER_STATUS.lastAttemptAt=new Date(now).toISOString();
  try{
-  if(!await gateLedgerLease())return;
+  if(!await gateLedgerLease()){GATE_LEDGER_STATUS.phase='WAIT_LEASE';return;}
+  GATE_LEDGER_STATUS.phase='WRITING';
   let writes=0;
   for(const {candidate,storageCode} of candidates){
    const old=(await cloudRowsById(candidate.id))[0];
@@ -4101,9 +4104,10 @@ async function gateLedgerScan(){
     entry_at:candidate.observedAt,payload:candidate
    })){writes++;GATE_CROSS_PENDING.delete(candidate.id);}
   }
+  GATE_LEDGER_STATUS.phase='COMPLETE';
   GATE_LEDGER_STATUS.lastWrites=writes;
   GATE_LEDGER_STATUS.lastSuccessAt=new Date().toISOString();GATE_LEDGER_STATUS.error=null;
- }catch(e){GATE_LEDGER_STATUS.error=String(e?.message||e).slice(0,240);
+ }catch(e){GATE_LEDGER_STATUS.phase='ERROR';GATE_LEDGER_STATUS.error=String(e?.message||e).slice(0,240);
   RUNTIME.errors=[...(RUNTIME.errors||[]),'gate-ledger-scan:'+GATE_LEDGER_STATUS.error].slice(-20)}
  finally{GATE_LEDGER_SCANNING=false}
 }
