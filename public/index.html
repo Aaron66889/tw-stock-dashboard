@@ -38,7 +38,7 @@
 </head><body><main>
 <div class="top"><div><div class="eyebrow">台股戰情｜V12.4｜16.8.102 同步修正版</div><h1 id="modeTitle">正在載入市場</h1><div id="modeNote" class="note">即時價格10秒｜模型30秒</div></div><div class="pills"><span id="mode" class="pill">載入中</span><span id="freshPill" class="pill warn">資料檢查中</span></div></div>
 <nav class="topnav">
-<button class="navb on" data-page="home">首頁</button><button class="navb" data-page="holdingsPage">我的持股</button><button class="navb" data-page="commentaryPage">今日點評</button><button class="navb" data-page="buy">ETF合理買點</button><button class="navb" data-page="trendBuyPage">ETF強勢加碼</button><button class="navb" data-page="constituentPage">ETF成分股</button><button class="navb" data-page="nightPage">🌙夜盤</button><button class="navb" data-page="tomorrow">明日環境</button><button class="navb" data-page="model">模型／驗證</button><button class="navb" data-page="logic">判斷說明</button><button class="navb" data-page="qa">💬問答</button>
+<button class="navb on" data-page="home">首頁</button><button class="navb" data-page="holdingsPage">我的持股</button><button class="navb" data-page="commentaryPage">今日點評</button><button class="navb" data-page="buy">ETF合理買點</button><button class="navb" data-page="trendBuyPage">ETF強勢加碼</button><button class="navb" data-page="constituentPage">ETF成分股</button><button class="navb" data-page="tomorrow">明日環境</button><button class="navb" data-page="model">模型／驗證</button><button class="navb" data-page="logic">判斷說明</button><button class="navb" data-page="qa">💬問答</button>
 </nav>
 <section id="emergencyStorageBar" class="card" style="border:1px solid #a27a2e;padding:12px 16px">
 <div class="row" style="gap:10px;flex-wrap:wrap">
@@ -73,7 +73,7 @@
 <script>
 (()=>{let busy=false;const labels={regular:'正式盤 Regular',pre:'盤前 Pre-market',post:'盤後 After-hours',unclassified:'時段未確認 Unknown'};async function refresh(){if(busy||document.hidden||!document.getElementById('homeUsYahoo')?.getClientRects().length)return;busy=true;const root=document.getElementById('homeUsYahoo'),status=document.getElementById('homeUsYahooStatus');try{const res=await fetch('/api/home-us-yahoo',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);const d=await res.json();if(!Array.isArray(d.quotes))throw Error('資料格式錯誤');root.replaceChildren(...d.quotes.map(q=>{const el=document.createElement('div');el.className='card';const title=document.createElement('strong');title.textContent=({TSM:'台積電 ADR（TSM）',NVDA:'輝達（NVDA）',QQQ:'那斯達克100 ETF（QQQ）',SPY:'標普500 ETF（SPY）',SOXX:'半導體 ETF（SOXX）',DIA:'道瓊 ETF（DIA）','NQ=F':'那斯達克100期貨（NQ=F）','ES=F':'標普500期貨（ES=F）','YM=F':'道瓊期貨（YM=F）'})[q.symbol]||q.symbol;const price=document.createElement('div');price.textContent=q.ok?Number(q.last).toFixed(2):'暫無報價';const change=document.createElement('div');change.textContent=Number.isFinite(q.changePct)?(q.changePct>0?'+':'')+q.changePct.toFixed(2)+'%（來源參考價）':'—';change.style.color=q.changePct>0?'#dc2626':q.changePct<0?'#16a34a':'';const info=document.createElement('small');const age=(Date.now()-Date.parse(q.asOf))/60000;info.textContent=q.ok?(labels[q.session]||'時段未確認')+'｜'+new Date(q.asOf).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜'+(age>3?'非最新／可能休市':q.delayMinutes>0?'來源延遲 '+q.delayMinutes+' 分':'1分鐘K線，非逐筆'):'來源暫不可用';el.append(title,price,change,info);return el}));status.textContent='Yahoo Finance｜1分鐘K線｜10秒輪詢｜隔夜報價依來源支援';}catch(e){status.textContent='更新失敗，既有顯示可能過期：'+e.message}finally{busy=false}}refresh();setInterval(refresh,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})})();
 </script>
-<section class="card"><div class="sectiontitle">🌙 台指夜盤／市場背景</div><div id="homeExternal" class="grid4"></div><div id="homeExternalText" class="reading">讀取中。</div></section>
+<section class="card"><div class="sectiontitle">🌙 台指夜盤／市場背景</div><div id="homeExternal" class="grid4"></div><div id="homeExternalText" class="reading">讀取中。</div><details><summary>台指期詳細行情與短線動能</summary><div id="nightFull"></div></details><div id="overseasFull" hidden style="display:none" aria-hidden="true"></div></section>
 <section class="card"><div class="sectiontitle">現在最值得看的ETF</div><div class="note">直接顯示第一／理想／強力買點。模型可以回答「今日暫無合理買點」。</div><div id="homeBuyRanking"></div><div id="homeModelEvent" class="reading">戰情載入中。</div></section>
 </div>
 
@@ -111,13 +111,6 @@
 <section class="card"><div class="sectiontitle">市場內部廣度</div><div id="c0050Summary" class="grid4"></div><div id="c0050Breadth" class="reading"></div></section>
 <section class="card"><div class="sectiontitle" id="constHeatTitle">前十大權值股熱力圖</div><div class="note">紅＝上漲、綠＝下跌；僅前十大使用卡片，其餘成分股改為緊湊清單。</div><div id="c0050Heat" class="constituent50"></div></section>
 <section class="card"><div class="sectiontitle">完整成分明細</div><div id="c0050Table"></div></section>
-</div>
-
-<div id="nightPage" class="page">
-<section class="card"><div class="sectiontitle">🌙 台指夜盤 WTX&</div><div id="nightFull"></div><div class="reading"><b>正負號：</b>永遠用成交價－參考價自行計算。整晚相對參考價與距今晚最高點分開。</div></section>
-
-<section class="card"><div class="sectiontitle">海外科技環境</div><div id="overseasFull" class="grid4"></div></section>
-
 </div>
 
 <div id="tomorrow" class="page">
