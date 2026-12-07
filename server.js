@@ -4911,7 +4911,14 @@ const server=http.createServer(async(req,res)=>{
   try{
    // The primary, MIS fallback and Yahoo open fill can take longer than 7s
    // on a cold Render instance; keep the endpoint deadline ABOVE source chain.
-   const d=await deadline(liveEtf4(),12500,null),body=JSON.stringify(d||{ok:false,status:'TIMEOUT',source:'etf-live',quotes:{},error:'四檔ETF即時行情逾時',fetchedAt:new Date().toISOString()});
+   const fast=yahooTaiwanJsonQuoteBatch(ymdTaipei()).catch(()=>({}));
+   let d=await deadline(liveEtf4(),8500,null);
+   if(!d||!ETF.some(c=>Number(d.quotes?.[c]?.last)>0)){
+    const partial=await deadline(fast,500,{});
+    const quotes=Object.fromEntries(Object.entries(partial||{}).map(([c,q])=>[c,{...q,prevClose:null,referenceReliable:false,openVerified:false,displayOnly:true,realtime:false}]));
+    if(Object.keys(quotes).length)d={ok:false,status:'PRICE_ONLY',source:'Yahoo 台股成交價備援（模型不可用）',quotes,incomplete:ETF,fetchedAt:new Date().toISOString()};
+   }
+   const body=JSON.stringify(d||{ok:false,status:'TIMEOUT',source:'etf-live',quotes:{},error:'四檔ETF即時行情逾時',fetchedAt:new Date().toISOString()});
    res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, no-cache, must-revalidate, proxy-revalidate','Pragma':'no-cache','Expires':'0'});
    return res.end(body);
   }catch(e){
@@ -4922,7 +4929,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/market')return safeApi(res,'market',async()=>{const d=await deadline(live((u.searchParams.get('symbols')||'').split(',')),8500,null);return d||{ok:false,status:'TIMEOUT',source:'market',error:'外部行情來源逾時；前端將自動沿用最後成功資料並重試',fetchedAt:new Date().toISOString()}});
  if(u.pathname==='/api/context')return safeApi(res,'context',()=>cached('ctx',30000,context));
  if(u.pathname==='/api/taiex-history')return safeApi(res,'taiex-history',async()=>{const h=await taiexHistory();return{...h,ret5:periodReturn(h.rows,5),ret20:periodReturn(h.rows,20)}});
- if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',10000,async()=>{
+ if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',30000,async()=>{
  const symbols=['TSM','NVDA','QQQ','SPY','SOXX','DIA','NQ=F','ES=F','YM=F'];
  const quotes=await Promise.all(symbols.map(async symbol=>{try{
  const d=await getJSONQuick('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval=1m&range=1d&includePrePost=true',{'Referer':'https://finance.yahoo.com/'},7000);
