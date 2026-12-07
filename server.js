@@ -4039,6 +4039,7 @@ let GATE_LEDGER_SCANNING=false;
 let GATE_LEDGER_PREVIOUS=null;
 const GATE_CROSS_PENDING=new Map();
 const GATE_RECOVERY_STATE=new Map();
+const GATE_SIM_STATE=new Map();
 const GATE_CLEARANCE_STATE=new Map();
 async function gateLedgerRows(){
  if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY))return[];
@@ -4054,6 +4055,10 @@ async function gateClearanceRows(){
 async function gateC2Rows(){
  const rows=await supabaseRest('model_trades?code=eq.__GATE_RECOVERY_C2__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
  return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='gate-recovery-shadow-v1'&&ETF.includes(p.code)&&p.observationType==='RECOVERY_C2');
+}
+async function gateSimRows(){
+ const rows=await supabaseRest('model_trades?code=eq.__GATE_SIM_REBOUND__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
+ return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='gate-simulation-v1'&&ETF.includes(p.code)&&p.observationType==='SIM_REBOUND'&&[0.5,0.8,1,1.5].includes(p.thresholdPct));
 }
 async function gateRecoveryRows(){
  const rows=await supabaseRest('model_trades?code=eq.__GATE_RECOVERY_B__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
@@ -4092,6 +4097,9 @@ async function gateLedgerScan(){
  if(data?.fetchedAt&&data.fetchedAt!==previous?.fetchedAt){
   if(previous)for(const code of ETF)for(const candidate of GATE_LEDGER.crossingCandidates(code,previous,data,{day:clock.day,nowMs:now}))GATE_CROSS_PENDING.set(candidate.id,candidate);
   for(const code of ETF){
+   const sim=GATE_LEDGER.parallelRecovery(code,data,GATE_SIM_STATE.get(code),{day:clock.day,nowMs:now});
+   GATE_SIM_STATE.set(code,sim.state);
+   for(const event of sim.events)if(!GATE_CROSS_PENDING.has(event.id))GATE_CROSS_PENDING.set(event.id,event);
    const result=GATE_LEDGER.recoveryObservation(code,data,GATE_RECOVERY_STATE.get(code),{day:clock.day,nowMs:now});
    GATE_RECOVERY_STATE.set(code,result.state);
    const clearance=GATE_LEDGER.clearanceObservation(code,data,GATE_CLEARANCE_STATE.get(code),{day:clock.day,nowMs:now});
@@ -4109,7 +4117,7 @@ async function gateLedgerScan(){
    ...GATE_DEDUP.observationCandidates(...args).map(candidate=>({candidate,storageCode:GATE_DEDUP.RECORD_CODE}))
   ];
  });
- candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:candidate.observationType==='RECOVERY_B'?'__GATE_RECOVERY_B__':candidate.observationType==='RECOVERY_C_CLEAR'?'__GATE_RECOVERY_C_CLEAR__':'__GATE_CROSS__'})));
+ candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:candidate.observationType==='SIM_REBOUND'?'__GATE_SIM_REBOUND__':candidate.observationType==='RECOVERY_B'?'__GATE_RECOVERY_B__':candidate.observationType==='RECOVERY_C_CLEAR'?'__GATE_RECOVERY_C_CLEAR__':'__GATE_CROSS__'})));
  GATE_LEDGER_STATUS.lastObservationAt=new Date(now).toISOString();
  GATE_LEDGER_STATUS.candidateCount=candidates.length;
  if(!candidates.length){GATE_LEDGER_STATUS.phase='NO_CANDIDATES';return;}
@@ -4137,8 +4145,8 @@ async function gateLedgerReport(){
  const storageReady=!!(SUPABASE_URL&&SUPABASE_SECRET_KEY),today=ymdTaipei();
  if(!storageReady)return{ok:true,storageReady:false,version:GATE_LEDGER.VERSION,
   error:'Supabase未設定，未啟用持久化觀察',summary:GATE_LEDGER.summarize([]),events:[]};
- const [c2Result,raw,rawDedup,crossResult,recoveryResult,clearanceResult]=await Promise.all([gateC2Rows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateClearanceRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
- const codes=[...new Set([...raw,...rawDedup].map(x=>x.code))],hist={};
+ const [simResult,c2Result,raw,rawDedup,crossResult,recoveryResult,clearanceResult]=await Promise.all([gateSimRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateC2Rows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateRecoveryRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)})),gateClearanceRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
+ const codes=[...new Set([...raw,...rawDedup,...simResult.events].map(x=>x.code))],hist={};
  await Promise.all(codes.map(async code=>{
   const h=await deadline(etfHistory(code).catch(()=>null),8000,null);
   hist[code]=Array.isArray(h?.rows)?h.rows:null;
@@ -4154,6 +4162,7 @@ async function gateLedgerReport(){
   summary:GATE_LEDGER.summarize(evaluated),events:evaluated.slice(0,80),
   matchedRecovery:recoveryResult.error||clearanceResult.error?null:GATE_LEDGER.matchedRecovery(raw,recoveryResult.events,clearanceResult.events,hist,today),
   matchedRecoveryFour:recoveryResult.error||clearanceResult.error||c2Result.error?null:GATE_LEDGER.matchedRecoveryFour(raw,recoveryResult.events,clearanceResult.events,c2Result.events,hist,today),
+  simulationForward:{error:simResult.error,eventCount:simResult.error?null:simResult.events.length,byThreshold:Object.fromEntries([0.5,0.8,1,1.5].map(t=>[String(t),GATE_LEDGER.summarize(simResult.events.filter(e=>e.thresholdPct===t).map(e=>hist[e.code]?GATE_LEDGER.evaluate(e,hist[e.code],today):{...e,outcome:null}))])),events:simResult.events.slice(0,80),label:'後端平行反彈模擬，非成交；僅已觀測進場績效'},
   confirmationForward:{eventCount:c2Result.error?null:c2Result.events.length,error:c2Result.error,events:c2Result.events.slice(0,80),label:'C2前端正式確認觀測，非成交'},
   clearanceForward:{eventCount:clearanceResult.error?null:clearanceResult.events.length,error:clearanceResult.error,events:clearanceResult.events.slice(0,80),label:'C組Gate解除觀測，非正式買入確認'},
   recoveryForward:{eventCount:recoveryResult.error?null:recoveryResult.events.length,error:recoveryResult.error,events:recoveryResult.events.slice(0,80),label:'B組ETF止跌觀測，非正式交易訊號'},
