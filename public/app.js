@@ -1933,6 +1933,18 @@ function persistModelOrderIntent(intent){
  rows.push(intent);try{localStorage.setItem(MODEL_ORDER_INTENT_KEY,JSON.stringify(rows));return true}catch(_){return false}
 }
 function historicalOrderIntent(code,layer){return readModelOrderIntents().find(e=>e.code===code&&e.layer===layer)||null}
+function observePendingOrderRisks(){
+ if(!cashSessionIsOpenForNewConfirmation())return;
+ for(const intent of readModelOrderIntents()){
+  if(intent.orderState!=='PENDING_USER_REPORTED')continue;
+  const x=statusFor(intent.code);let risk=null;
+  if(x?.r?.hardVeto||x?.r?.noBuyToday)risk={kind:'GATE',message:'風控暫停，請核對並撤銷未成交委託'};
+  else if(!x||!officialExecutionSnapshotReady(intent.code))risk={kind:'STALE',message:'行情或模型失效，請核對券商委託'};
+  else if(x.px<intent.executionLow)risk={kind:'LOW',message:'跌破原授權下限，請核對並撤銷未成交委託'};
+  if(risk)window.SignalAlerts?.observePendingOrder?.(intent,risk);
+ }
+}
+setInterval(()=>{try{observePendingOrderRisks()}catch(e){console.warn('[ORDER-RISK]',e)}},5000);
 function pendingOrderRisk(intent){
  const x=statusFor(intent.code);
  if(!x||!officialExecutionSnapshotReady(intent.code))return '行情或模型失效，請核對券商委託';
