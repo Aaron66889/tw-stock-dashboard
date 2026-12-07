@@ -795,12 +795,23 @@ function captureOfficialEntryTrace(code){
    modelAt:lastBuy?.fetchedAt||null,px:validQuote?Number(q.last):null,
    atr:Number.isFinite(Number(r.history?.atr14))?Number(r.history.atr14):null,
    score:Number.isFinite(Number(r.score))?Number(r.score):null,healthScore:r.health?.score??null,
-   hardVeto:!!r.hardVeto,noBuyToday:!!r.noBuyToday,fresh:freshness,stateKey,
+   hardVeto:!!r.hardVeto,crashGate:!!r.hardVeto&&/至少兩項(?:獨立)?急殺/.test(String(r.hardVetoReason||'')),noBuyToday:!!r.noBuyToday,fresh:freshness,stateKey,
    layers:layers.map((L,i)=>({...L,executionAllowed:permission[i]}))};
   const minDate=new Date(now-7*86400000).toISOString().slice(0,10);
   const next=safe.filter(v=>v&&v.day>=minDate&&v.day<=today).slice(-1199);
   const previous=[...next].reverse().find(v=>v?.code===code&&v?.day===today&&Array.isArray(v.layers));
   next.push(row);
+  // Isolated C2 research evidence; never changes execution permission.
+  try{
+   const researchKey='gate-recovery-c2-local-v1';
+   const prior=loadJSON(researchKey,[]);
+   const records=Array.isArray(prior)?prior:[];
+   const blocked=next.some(v=>v.code===code&&v.day===today&&v.hardVeto===true&&v.fresh===true&&v.crashGate===true&&Date.parse(v.at)<now);
+   const layer=row.layers.find(v=>v.executionAllowed===true);
+   if(blocked&&layer&&row.fresh===true&&validQuote&&Number.isFinite(Date.parse(row.quoteAt))&&Math.abs(now-Date.parse(row.quoteAt))<=90000&&!records.some(v=>v.code===code&&v.day===today)){
+    saveJSON(researchKey,[...records.filter(v=>v.day>=minDate),{code,day:today,observedAt:row.at,quoteTime:row.quoteAt,price:row.px,layer:layer.layer,executionLow:layer.executionLow,executionHigh:layer.executionHigh,confirmedAt:layer.confirmedAt,observationType:'RECOVERY_C2',classification:'LOCAL_FORWARD_SHADOW_ONLY'}].slice(-100));
+   }
+  }catch(_){}
   // A full browser quota must never break official live-model refresh.
   try{
    saveJSON(ENTRY_TRACE_KEY,next);
