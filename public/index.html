@@ -111,6 +111,10 @@
 
 <div id="nightPage" class="page">
 <section class="card"><div class="sectiontitle">🌙 台指夜盤 WTX&</div><div id="nightFull"></div><div class="reading"><b>正負號：</b>永遠用成交價－參考價自行計算。整晚相對參考價與距今晚最高點分開。</div></section>
+<section class="card"><div class="sectiontitle">Yahoo 海外延長交易行情</div><div id="homeUsYahooStatus" aria-live="polite">載入中</div><div id="homeUsYahoo" class="grid4"></div></section>
+<script>
+(()=>{let busy=false;const labels={regular:'正式盤',pre:'盤前',post:'盤後',unclassified:'時段未確認'};async function refresh(){if(busy||document.hidden)return;busy=true;const root=document.getElementById('homeUsYahoo'),status=document.getElementById('homeUsYahooStatus');try{const res=await fetch('/api/home-us-yahoo',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);const d=await res.json();if(!Array.isArray(d.quotes))throw Error('資料格式錯誤');root.replaceChildren(...d.quotes.map(q=>{const el=document.createElement('div');el.className='card';const title=document.createElement('strong');title.textContent=q.symbol;const price=document.createElement('div');price.textContent=q.ok?Number(q.last).toFixed(2):'暫無報價';const info=document.createElement('small');const age=(Date.now()-Date.parse(q.asOf))/60000;info.textContent=q.ok?(labels[q.session]||'時段未確認')+'｜'+new Date(q.asOf).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜'+(age>3?'非最新／可能休市':q.delayMinutes>0?'來源延遲 '+q.delayMinutes+' 分':'1分鐘K線，非逐筆'):'來源暫不可用';el.append(title,price,info);return el}));status.textContent='Yahoo Finance｜1分鐘K線｜10秒輪詢｜隔夜報價依來源支援';}catch(e){status.textContent='更新失敗，既有顯示可能過期：'+e.message}finally{busy=false}}refresh();setInterval(refresh,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})})();
+</script>
 <section class="card"><div class="sectiontitle">海外科技環境</div><div id="overseasFull" class="grid4"></div></section>
 
 </div>
