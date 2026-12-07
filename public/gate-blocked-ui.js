@@ -103,12 +103,29 @@ function recoveryHtml(d){
  else h+='<div class="note">配對統計尚未取得。</div>';
  return h+'</section>';
 }
+function simulationHtml(d){
+ const o=d.officialSimulationForward,s=d.simulationForward;
+ if(!o||!s)return '<div class="note">自動模擬報表等待新版服務。</div>';
+ const groups=[['正式確認後端模擬',o.summary,o.eventCount],...[0.5,0.8,1,1.5].map(t=>['急殺反彈 '+t+'%',s.byThreshold?.[String(t)],s.byThreshold?.[String(t)]?.events])];
+ let h='<section class="reading"><div class="sectiontitle">自動模擬買入｜獨立策略績效</div><div class="note">無需實際買入；後端正式確認重播尚待一致性驗證。不同策略樣本不同，不能直接以平均報酬排名。</div>';
+ if(o.error||s.error||d.scanStatus?.officialSimError)h+='<div class="notice">'+esc([o.error,s.error,d.scanStatus?.officialSimError].filter(Boolean).join('｜'))+'</div>';
+ h+='<div>正式模擬 '+num(o.eventCount)+'筆｜反彈模擬 '+num(s.eventCount)+'筆</div><div style="overflow-x:auto"><table style="width:100%;white-space:nowrap"><thead><tr><th>策略／期間</th><th>成熟筆數</th><th>淨報酬</th><th>勝率</th><th>MAE</th><th>MFE</th></tr></thead><tbody>';
+ for(const [name,summary] of groups)for(const days of [5,20,60]){const v=summary?.byHorizon?.[days];h+='<tr><td>'+esc(name)+'／'+days+'日</td><td>'+num(v?.matured)+'</td><td>'+pct(v?.meanNetPct)+'</td><td>'+pct(v?.winRatePct)+'</td><td>'+pct(v?.meanMAEPct)+'</td><td>'+pct(v?.meanMFEPct)+'</td></tr>'}
+ h+='</tbody></table></div><div class="grid4">';
+ for(const code of ['0050','0056','00878','00919']){const v=o.summary?.byCode?.[code];h+='<div class="box"><b>'+code+'</b><small>正式模擬 '+num(v?.events)+'筆｜L1 '+num(v?.byLayer?.L1?.events)+'／L2 '+num(v?.byLayer?.L2?.events)+'／L3 '+num(v?.byLayer?.L3?.events)+'</small><small>5日 '+stat(v?.byHorizon?.[5])+'</small></div>'}
+ h+='</div><details><summary>最近正式模擬進場紀錄</summary>';
+ for(const e of (o.events||[]).slice(0,30))h+='<div>'+esc(e.day)+'｜'+esc(e.code)+' L'+num(e.layer)+'｜'+num(e.price)+'元｜'+esc(e.quoteTime||'')+'</div>';
+ h+='</details>';
+ const opp=d.matchedRecoveryFour?.opportunityByHorizon;
+ if(opp){h+='<details><summary>未觀測進場與現金對照</summary><div class="note">現金基準0%；未觀測不等於確定未進場。</div>';for(const days of [5,20,60]){const v=opp[days];h+='<div>'+days+'日成熟基礎樣本 '+num(v?.cohorts)+'｜'+['b','c','d'].map(k=>({b:'B',c:'C1',d:'C2'}[k])+' 未觀測 '+num(v?.byGroup?.[k]?.unobserved)+'筆').join('｜')+'</div>'}h+='</details>'}
+ return h+'</section>';
+}
 function render(data){
  const dest=el();if(!dest)return;
  if(!data?.ok){dest.textContent='紀錄暫時無法載入：'+(data?.error||'請稍後重試');return}
  if(!data.storageReady){dest.innerHTML='<div class="notice">雲端保存尚未啟用；沒有假裝背景追蹤成功。'+esc(data.error||'')+'</div>';return}
  const sm=data.summary||{},n=data.eventCount||0;
- let html=recoveryHtml(data)+octAuditHtml(data)+dedupForwardHtml(data)+'<div class="reading">累積觀察 '+num(n)+'筆（最近最多500筆）｜觀察日期至 '+esc(data.asOf)+
+ let html=simulationHtml(data)+recoveryHtml(data)+octAuditHtml(data)+dedupForwardHtml(data)+'<div class="reading">累積觀察 '+num(n)+'筆（最近最多500筆）｜觀察日期至 '+esc(data.asOf)+
   '｜<b>僅研究、未下單、不列入持股或正式交易績效</b>。記錄限於背景真正看見的報價，無法回填已錯過的盤中最低價。</div>';
  html+='<div class="grid4" style="margin-top:12px">';
  for(const code of ['0050','0056','00878','00919']){
