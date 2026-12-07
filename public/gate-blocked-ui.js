@@ -127,7 +127,7 @@ function unifiedHtml(d){
  for(const code of ['0050','0056','00878','00919']){
  const x=d.byCode?.[code]||{},p=x.historical||{},f=x.forward||{},o=f.observation;
  h+='<details><summary>'+code+'｜歷史 '+esc(p.status||'—')+'｜正式模擬 '+num(f.summary?.events)+'筆</summary><div class="note">歷史來源：'+esc(p.source||'—')+'｜'+esc(p.data?.firstEtfDay||'—')+' 至 '+esc(p.data?.lastEtfDay||'—')+'</div>';
- h+='<div>最新觀測：'+esc(o?.observedAt||'—')+'｜分數 '+num(o?.score)+'｜'+(o?o.hardVeto?'硬Gate阻擋':'硬Gate未阻擋':'尚無觀測')+'</div>';
+ h+='<div>最新觀測：'+esc(o?.observedAt||'—')+'｜分數 '+num(o?.score)+'｜<span data-sim-gate-until="'+(o&&!o.stale?Math.min(Date.parse(o.quoteTime),Date.parse(o.modelTime),Date.parse(o.observedAt))+90000:0)+'">'+esc(simGateLabel(o))+'</span></div>';
  h+='<div style="overflow-x:auto"><table style="width:100%;white-space:nowrap"><thead><tr><th>策略／期間</th><th>成熟</th><th>淨報酬</th><th>勝率</th><th>MAE</th><th>MFE</th></tr></thead><tbody>';
  for(const days of [5,20,60])for(const [label,v] of [['歷史急跌',p.summary?.results?.[days]?.unfiltered],['歷史反彈',p.summary?.results?.[days]?.reboundQualified],['即時正式模擬',f.summary?.byHorizon?.[days]]])h+='<tr><td>'+label+' '+days+'日</td><td>'+num(v?.matured)+'</td><td>'+pct(v?.meanNetPct)+'</td><td>'+pct(v?.winRatePct)+'</td><td>'+pct(v?.meanMAEPct)+'</td><td>'+pct(v?.meanMFEPct)+'</td></tr>';
  h+='</tbody></table></div>';
@@ -137,10 +137,22 @@ function unifiedHtml(d){
  h+='</details>';
  }return h+'</section>';
 }
+function simGateLabel(observation){
+ if(!observation)return '尚無觀測';
+ const age=Date.now()-Math.min(...[observation.quoteTime,observation.modelTime,observation.observedAt].map(value=>Date.parse(value||'')));
+ if(observation.stale||!Number.isFinite(age)||age>90000||age< -15000||typeof observation.hardVeto!=='boolean')return '觀測已過期或行情未確認';
+ return observation.hardVeto?'硬Gate阻擋':'硬Gate未阻擋';
+}
+setInterval(()=>{
+ for(const node of document.querySelectorAll('[data-sim-gate-until]')){
+  const until=Number(node.dataset.simGateUntil);
+  if(until>0&&Date.now()>until)node.textContent='觀測已過期或行情未確認';
+ }
+},5000);
 let unifiedCache=null,unifiedAt=0;
 async function loadUnified(){
  const dest=document.getElementById('unifiedSimulationResearch');if(!dest)return;
- if(unifiedCache&&Date.now()-unifiedAt<300000){dest.innerHTML=unifiedHtml(unifiedCache);return}
+ if(unifiedCache&&Date.now()-unifiedAt<15000){dest.innerHTML=unifiedHtml(unifiedCache);return}
  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),20000);
  try{const res=await fetch('/api/unified-simulation',{signal:ctl.signal});if(!res.ok)throw Error('HTTP '+res.status);const d=await res.json();if(d.ok){unifiedCache=d;unifiedAt=Date.now()}if(dest.isConnected)dest.innerHTML=unifiedHtml(d)}catch(e){if(dest.isConnected)dest.textContent='整合研究暫時無法取得：'+e.message}finally{clearTimeout(timer)}
 }
