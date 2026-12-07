@@ -5077,9 +5077,11 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/market')return safeApi(res,'market',async()=>{const d=await deadline(live((u.searchParams.get('symbols')||'').split(',')),8500,null);return d||{ok:false,status:'TIMEOUT',source:'market',error:'外部行情來源逾時；前端將自動沿用最後成功資料並重試',fetchedAt:new Date().toISOString()}});
  if(u.pathname==='/api/context')return safeApi(res,'context',()=>cached('ctx',30000,context));
  if(u.pathname==='/api/taiex-history')return safeApi(res,'taiex-history',async()=>{const h=await taiexHistory();return{...h,ret5:periodReturn(h.rows,5),ret20:periodReturn(h.rows,20)}});
- if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',30000,async()=>{
+ if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',60000,async()=>{
  const symbols=['TSM','NVDA','QQQ','SPY','SOXX','DIA','NQ=F','ES=F','YM=F'];
  const memo=globalThis.__homeUsYahooLastGood||(globalThis.__homeUsYahooLastGood=new Map());
+ const guard=globalThis.__homeUsYahooGuard||(globalThis.__homeUsYahooGuard={until:0,failures:0});
+ if(Date.now()<guard.until)return {ok:false,status:'RATE_LIMIT_COOLDOWN',retryAt:new Date(guard.until).toISOString(),quotes:symbols.map(symbol=>{const p=memo.get(symbol);return p?{...p,stale:true,session:'unclassified',source:p.source+' | 舊報價／限流冷卻'}:{symbol,ok:false,error:'Yahoo rate limit cooldown'}}),fetchedAt:new Date().toISOString()};
  const quotes=await Promise.all(symbols.map(async symbol=>{let error;for(const host of ['query1.finance.yahoo.com','query2.finance.yahoo.com']){try{
  const d=await getJSONQuick('https://'+host+'/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval=1m&range=1d&includePrePost=true',{'Referer':'https://finance.yahoo.com/'},3500);
  const r=d?.chart?.result?.[0],m=r?.meta||{},ts=r?.timestamp||[],cl=r?.indicators?.quote?.[0]?.close||[];let i=cl.length-1;while(i>=0&&!Number.isFinite(cl[i]))i--;
@@ -5088,8 +5090,9 @@ const server=http.createServer(async(req,res)=>{
  const prevClose=Number(m.chartPreviousClose??m.previousClose),changePct=prevClose>0?(last/prevClose-1)*100:null;
  const quote={symbol,last,prevClose:prevClose>0?prevClose:null,changePct,referenceType:'Yahoo chart previous close',asOf:new Date(at*1000).toISOString(),session,delayMinutes:m.exchangeDataDelayedBy??null,source:'Yahoo Finance 1m ('+host+')',ok:true};
  memo.set(symbol,quote);return quote;
- }catch(e){error=String(e.message||e)}}const prior=memo.get(symbol);return prior?{...prior,stale:true,session:'unclassified',source:prior.source+' | 舊報價／來源暫不可用',error}:{symbol,ok:false,error}}));
- return {ok:quotes.some(q=>q.ok&&!q.stale),quotes,fetchedAt:new Date().toISOString()};
+ }catch(e){error=String(e.message||e);if(/HTTP 429/.test(error))break}}const prior=memo.get(symbol);return prior?{...prior,stale:true,session:'unclassified',source:prior.source+' | 舊報價／來源暫不可用',error}:{symbol,ok:false,error}}));
+ if(quotes.some(q=>/HTTP 429/.test(q.error||''))){guard.failures++;guard.until=Date.now()+Math.min(3600000,300000*2**Math.min(guard.failures-1,4));}else if(quotes.some(q=>q.ok&&!q.stale)){guard.failures=0;guard.until=0;}
+ return {ok:quotes.some(q=>q.ok&&!q.stale),retryAt:guard.until?new Date(guard.until).toISOString():null,quotes,fetchedAt:new Date().toISOString()};
  }));
  if(u.pathname==='/api/overseas')return safeApi(res,'overseas',()=>cached('ovs',45000,overseas));
  if(u.pathname==='/api/night-future')return safeApi(res,'night-future',()=>nightFuture());
