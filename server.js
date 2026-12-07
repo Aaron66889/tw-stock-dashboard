@@ -4045,6 +4045,10 @@ async function gateLedgerRows(){
  return(rows||[]).map(r=>r.payload).filter(p=>p?.version===GATE_LEDGER.VERSION&&
   ETF.includes(p.code)&&p.id===GATE_LEDGER.eventId(p.code,p.day,p.layer));
 }
+async function gateCrossRows(){
+ const rows=await supabaseRest('model_trades?code=eq.__GATE_CROSS__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
+ return (rows||[]).map(r=>r.payload).filter(p=>p?.version===GATE_LEDGER.VERSION&&ETF.includes(p.code)&&p.observationType==='CROSSED_ZONE'&&p.id===GATE_LEDGER.eventId(p.code,p.day,p.layer)+'_CROSS');
+}
 async function gateDedupRows(){
  if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY))return[];
  const rows=await supabaseRest('model_trades?code=eq.'+encodeURIComponent(GATE_DEDUP.RECORD_CODE)+
@@ -4107,7 +4111,7 @@ async function gateLedgerReport(){
  const storageReady=!!(SUPABASE_URL&&SUPABASE_SECRET_KEY),today=ymdTaipei();
  if(!storageReady)return{ok:true,storageReady:false,version:GATE_LEDGER.VERSION,
   error:'Supabase未設定，未啟用持久化觀察',summary:GATE_LEDGER.summarize([]),events:[]};
- const [raw,rawDedup]=await Promise.all([gateLedgerRows(),gateDedupRows()]);
+ const [raw,rawDedup,crossResult]=await Promise.all([gateLedgerRows(),gateDedupRows(),gateCrossRows().then(events=>({events,error:null})).catch(e=>({events:[],error:String(e.message||e)}))]);
  const codes=[...new Set([...raw,...rawDedup].map(x=>x.code))],hist={};
  await Promise.all(codes.map(async code=>{
   const h=await deadline(etfHistory(code).catch(()=>null),8000,null);
@@ -4122,6 +4126,7 @@ async function gateLedgerReport(){
   sampleWindow:'最近最多500筆，依首次盤中觀測時間排序；不是全市場完整樣本',
   scanStatus:{...GATE_LEDGER_STATUS},eventCount:evaluated.length,
   summary:GATE_LEDGER.summarize(evaluated),events:evaluated.slice(0,80),
+  crossingForward:{eventCount:crossResult.error?null:crossResult.events.length,error:crossResult.error,byCode:Object.fromEntries(ETF.map(code=>[code,Object.fromEntries([1,2,3].map(layer=>['L'+layer,crossResult.events.filter(e=>e.code===code&&e.layer===layer).length]))])),events:crossResult.events.slice(0,80),label:'快速穿越觀測，非成交，不納入原始績效'},
   dedupForward:{version:GATE_DEDUP.VERSION,eventCount:evaluatedDedup.length,
    summary:GATE_LEDGER.summarize(evaluatedDedup),events:evaluatedDedup.slice(0,50),
    label:'僅記錄舊Gate會阻擋、現行獨立硬Gate未阻擋的實際盤中落帶報價；不等於正式買入確認'},
