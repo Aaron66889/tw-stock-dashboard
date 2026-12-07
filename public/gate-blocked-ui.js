@@ -88,15 +88,19 @@ function dedupForwardHtml(data){
 }
 
 function recoveryHtml(d){
- const m=d.matchedRecovery,b=d.recoveryForward,c=d.clearanceForward;
- if(!b||!c)return '<div class="note">急殺修復研究等待新版服務。</div>';
- let h='<section class="reading"><div class="sectiontitle">急殺後重新進場｜A／B／C 前向研究</div><div class="note">A：急殺落帶；B：止跌反彈；C：Gate PASS代理，非正式確認。全部是假設觀測，非成交。</div>';
- h+='<div>B組 '+num(b.eventCount)+' 筆｜C組 '+num(c.eventCount)+' 筆｜穿越 '+num(d.crossingForward?.eventCount)+' 筆</div>';
- if(b.error||c.error)h+='<div class="notice">'+esc(b.error||c.error)+'</div>';
- if(m){h+='<div>同檔同日A樣本 '+num(m.cohortCount)+'｜B配對 '+num(m.bMatched)+'｜C配對 '+num(m.cMatched)+'｜完整配對 '+num(m.allMatched)+'</div>';
+ const m=d.matchedRecoveryFour,b=d.recoveryForward,c=d.clearanceForward,f=d.confirmationForward;
+ if(!b||!c||!f)return '<div class="note">四組急殺修復研究等待新版服務。</div>';
+ let h='<section class="reading"><div class="sectiontitle">急殺後重新進場｜A／B／C1／C2 前向研究</div><div class="note">A：急殺落帶；B：止跌反彈；C1：Gate PASS代理；C2：前端正式確認觀測。全部非成交。</div>';
+ h+='<div>B組 '+num(b.eventCount)+' 筆｜C1組 '+num(c.eventCount)+' 筆｜C2組 '+num(f.eventCount)+' 筆｜穿越 '+num(d.crossingForward?.eventCount)+' 筆</div>';
+ if(b.error||c.error||f.error)h+='<div class="notice">'+esc(b.error||c.error||f.error)+'</div>';
+ if(m){
+ const labels={a:'A 急殺',b:'B 止跌',c:'C1 解禁',d:'C2 正式確認'};
+ h+='<div>基礎樣本 '+num(m.cohortCount)+'｜納入比較 '+num(m.evaluatedCohortCount)+'｜完整配對 '+num(m.allMatched)+'</div>';
+ h+='<div>'+Object.keys(labels).map(k=>labels[k]+'：'+num(m.observed?.[k])+'筆').join('｜')+'</div>';
  h+='<div style="overflow-x:auto"><table style="width:100%;white-space:nowrap"><thead><tr><th>期間／組別</th><th>成熟筆數</th><th>淨報酬</th><th>勝率</th><th>MAE</th><th>MFE</th></tr></thead><tbody>';
- for(const days of [5,20,60])for(const k of ['a','b','c']){const s=m.byHorizon?.[days]?.byGroup?.[k];h+='<tr><td>'+days+'日 '+k.toUpperCase()+'</td><td>'+num(s?.matured)+'</td><td>'+pct(s?.meanNetPct)+'</td><td>'+pct(s?.winRatePct)+'</td><td>'+pct(s?.meanMAEPct)+'</td><td>'+pct(s?.meanMFEPct)+'</td></tr>';}
+ for(const days of [5,20,60])for(const k of Object.keys(labels)){const s=m.byHorizon?.[days]?.byGroup?.[k];h+='<tr><td>'+days+'日 '+labels[k]+'</td><td>'+num(s?.matured)+'</td><td>'+pct(s?.meanNetPct)+'</td><td>'+pct(s?.winRatePct)+'</td><td>'+pct(s?.meanMAEPct)+'</td><td>'+pct(s?.meanMFEPct)+'</td></tr>';}
  h+='</tbody></table></div><div class="note">'+esc(m.limitations)+'</div>';}
+ else h+='<div class="note">配對統計尚未取得。</div>';
  return h+'</section>';
 }
 function render(data){
