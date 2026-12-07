@@ -5079,15 +5079,17 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/taiex-history')return safeApi(res,'taiex-history',async()=>{const h=await taiexHistory();return{...h,ret5:periodReturn(h.rows,5),ret20:periodReturn(h.rows,20)}});
  if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',30000,async()=>{
  const symbols=['TSM','NVDA','QQQ','SPY','SOXX','DIA','NQ=F','ES=F','YM=F'];
- const quotes=await Promise.all(symbols.map(async symbol=>{try{
- const d=await getJSONQuick('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval=1m&range=1d&includePrePost=true',{'Referer':'https://finance.yahoo.com/'},7000);
+ const memo=globalThis.__homeUsYahooLastGood||(globalThis.__homeUsYahooLastGood=new Map());
+ const quotes=await Promise.all(symbols.map(async symbol=>{let error;for(const host of ['query1.finance.yahoo.com','query2.finance.yahoo.com']){try{
+ const d=await getJSONQuick('https://'+host+'/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval=1m&range=1d&includePrePost=true',{'Referer':'https://finance.yahoo.com/'},3500);
  const r=d?.chart?.result?.[0],m=r?.meta||{},ts=r?.timestamp||[],cl=r?.indicators?.quote?.[0]?.close||[];let i=cl.length-1;while(i>=0&&!Number.isFinite(cl[i]))i--;
  if(i<0||!ts[i])throw Error('No timestamped quote');
  const last=cl[i],at=ts[i],p=m.currentTradingPeriod||{},session=at>=p.regular?.start&&at<p.regular?.end?'regular':at>=p.pre?.start&&at<p.pre?.end?'pre':at>=p.post?.start&&at<p.post?.end?'post':'unclassified';
  const prevClose=Number(m.chartPreviousClose??m.previousClose),changePct=prevClose>0?(last/prevClose-1)*100:null;
- return {symbol,last,prevClose:prevClose>0?prevClose:null,changePct,referenceType:'Yahoo chart previous close',asOf:new Date(at*1000).toISOString(),session,delayMinutes:m.exchangeDataDelayedBy??null,source:'Yahoo Finance 1m',ok:true};
- }catch(e){return{symbol,ok:false,error:e.message}}}));
- return {ok:quotes.some(q=>q.ok),quotes,fetchedAt:new Date().toISOString()};
+ const quote={symbol,last,prevClose:prevClose>0?prevClose:null,changePct,referenceType:'Yahoo chart previous close',asOf:new Date(at*1000).toISOString(),session,delayMinutes:m.exchangeDataDelayedBy??null,source:'Yahoo Finance 1m ('+host+')',ok:true};
+ memo.set(symbol,quote);return quote;
+ }catch(e){error=String(e.message||e)}}const prior=memo.get(symbol);return prior?{...prior,stale:true,session:'unclassified',source:prior.source+' | 舊報價／來源暫不可用',error}:{symbol,ok:false,error}}));
+ return {ok:quotes.some(q=>q.ok&&!q.stale),quotes,fetchedAt:new Date().toISOString()};
  }));
  if(u.pathname==='/api/overseas')return safeApi(res,'overseas',()=>cached('ovs',45000,overseas));
  if(u.pathname==='/api/night-future')return safeApi(res,'night-future',()=>nightFuture());
