@@ -130,7 +130,11 @@ function unifiedHtml(d){
  h+='<div>最新觀測：'+esc(o?.observedAt||'—')+'｜分數 '+num(o?.score)+'｜'+(o?o.hardVeto?'硬Gate阻擋':'硬Gate未阻擋':'尚無觀測')+'</div>';
  h+='<div style="overflow-x:auto"><table style="width:100%;white-space:nowrap"><thead><tr><th>策略／期間</th><th>成熟</th><th>淨報酬</th><th>勝率</th><th>MAE</th><th>MFE</th></tr></thead><tbody>';
  for(const days of [5,20,60])for(const [label,v] of [['歷史急跌',p.summary?.results?.[days]?.unfiltered],['歷史反彈',p.summary?.results?.[days]?.reboundQualified],['即時正式模擬',f.summary?.byHorizon?.[days]]])h+='<tr><td>'+label+' '+days+'日</td><td>'+num(v?.matured)+'</td><td>'+pct(v?.meanNetPct)+'</td><td>'+pct(v?.winRatePct)+'</td><td>'+pct(v?.meanMAEPct)+'</td><td>'+pct(v?.meanMFEPct)+'</td></tr>';
- h+='</tbody></table></div></details>';
+ h+='</tbody></table></div>';
+ const core=x.priceCore||{},m=core.metrics;
+ h+='<div class="note">既有價格核心回測：'+esc(core.status||'—')+'｜'+esc(core.scope||core.basis||'')+'</div>';
+ if(m)h+='<div>歷史L1觸價 '+num(m.signals)+'筆｜毛報酬（5／20／60日） '+[5,20,60].map(k=>pct(m['avg'+k])).join('／')+'｜60日MAE '+pct(m.avgMAE60)+'｜60日MFE '+pct(m.avgMFE60)+'</div>';
+ h+='</details>';
  }return h+'</section>';
 }
 let unifiedCache=null,unifiedAt=0;
