@@ -127,7 +127,7 @@ function summarize(events){
   byHorizon:Object.fromEntries([5,20,60].map(h=>[h,metrics(all,h)]))};
 }
 // Same-day matched cohort, first A observation only; C is clearance proxy.
-function matchedRecovery(raw,bRows,cRows,hist,today){
+function matchedRecovery(raw,bRows,cRows,hist,today,includeAll=false){
  const groups=new Map();
  for(const e of raw||[]){if(!CODES.includes(e.code)||!validDay(e.day)||!positive(e.price))continue;const k=e.code+'|'+e.day,old=groups.get(k);if(!old||Date.parse(e.observedAt)<Date.parse(old.observedAt))groups.set(k,e);}
  const events=Array.from(groups.values(),a=>{
@@ -141,19 +141,21 @@ function matchedRecovery(raw,bRows,cRows,hist,today){
   const matched=events.filter(e=>['a','b','c'].every(k=>finite(e.outcomes[k]?.horizons?.[h]?.netReturnPct))&&new Set(['a','b','c'].map(k=>e.outcomes[k].horizons[h].maturedOn)).size===1);
   byHorizon[h]={matched:matched.length,byGroup:Object.fromEntries(['a','b','c'].map(k=>[k,metrics(matched.map(e=>({outcome:e.outcomes[k]})),h)])),meanBMinusA:round(mean(matched.map(e=>e.outcomes.b.horizons[h].netReturnPct-e.outcomes.a.horizons[h].netReturnPct))),meanCMinusA:round(mean(matched.map(e=>e.outcomes.c.horizons[h].netReturnPct-e.outcomes.a.horizons[h].netReturnPct)))};
  }
- return {cohortCount:events.length,bMatched:events.filter(e=>e.b).length,cMatched:events.filter(e=>e.c).length,allMatched:events.filter(e=>e.b&&e.c).length,byHorizon,events:events.slice(0,80),limitations:'同檔同日首筆A，B/C須在A之後；C僅Gate PASS代理。未配對樣本保留計數，完整配對績效有選擇偏誤，不代表全策略績效。'};
+ return {cohortCount:events.length,bMatched:events.filter(e=>e.b).length,cMatched:events.filter(e=>e.c).length,allMatched:events.filter(e=>e.b&&e.c).length,byHorizon,events:includeAll?events:events.slice(0,80),limitations:'同檔同日首筆A，B/C須在A之後；C僅Gate PASS代理。未配對樣本保留計數，完整配對績效有選擇偏誤，不代表全策略績效。'};
 }
 function matchedRecoveryFour(raw,bRows,cRows,dRows,hist,today){
- const base=matchedRecovery(raw,bRows,cRows,hist,today);
+ const base=matchedRecovery(raw,bRows,cRows,hist,today,true);
  const events=base.events.map(e=>{
   const d=(dRows||[]).filter(v=>v.code===e.code&&v.day===e.day&&positive(v.price)&&Date.parse(v.quoteTime||v.observedAt)>Date.parse(e.a.quoteTime||e.a.observedAt)).sort((x,y)=>Date.parse(x.observedAt)-Date.parse(y.observedAt))[0]||null;
   return {...e,d,outcomes:{...e.outcomes,d:d&&hist[e.code]?TREND.outcome(d.price,e.day,null,hist[e.code],today):null}};
  });
- const keys=['a','b','c','d'],byHorizon={};
+ const keys=['a','b','c','d'],byHorizon={},opportunityByHorizon={};
  for(const h of [5,20,60]){
   const matched=events.filter(e=>keys.every(k=>Number.isFinite(e.outcomes[k]?.horizons?.[h]?.netReturnPct))&&new Set(keys.map(k=>e.outcomes[k].horizons[h].maturedOn)).size===1);
   byHorizon[h]={matched:matched.length,byGroup:Object.fromEntries(keys.map(k=>[k,metrics(matched.map(e=>({outcome:e.outcomes[k]})),h)]))};
+  const mature=events.filter(e=>finite(e.outcomes.a?.horizons?.[h]?.netReturnPct));
+  opportunityByHorizon[h]={cohorts:mature.length,cashNetPct:0,byGroup:Object.fromEntries(keys.map(k=>{const entered=mature.filter(e=>finite(e.outcomes[k]?.horizons?.[h]?.netReturnPct)&&e.outcomes[k].horizons[h].maturedOn===e.outcomes.a.horizons[h].maturedOn);const missing=mature.filter(e=>!e[k]);return [k,{observed:entered.length,unobserved:missing.length,outcomeUnavailable:mature.length-entered.length-missing.length,observedMeanNetPct:round(mean(entered.map(e=>Number(e.outcomes[k].horizons[h].netReturnPct)))),unobservedAPositive:missing.filter(e=>e.outcomes.a.horizons[h].netReturnPct>0).length,unobservedANonPositive:missing.filter(e=>e.outcomes.a.horizons[h].netReturnPct<=0).length,unobservedAMeanNetPct:round(mean(missing.map(e=>Number(e.outcomes.a.horizons[h].netReturnPct))))}]}))};
  }
- return {cohortCount:base.cohortCount,evaluatedCohortCount:events.length,truncated:base.cohortCount>events.length,observed:Object.fromEntries(keys.map(k=>[k,events.filter(e=>e[k]).length])),allMatched:events.filter(e=>keys.every(k=>e[k])).length,byHorizon,events,limitations:'同檔同日首筆A；B/C1/C2均須晚於A。C2為經部分核對的前端觀測。最多80組，完整配對有選擇偏誤；未觀測不等於未進場，不代表全策略績效。'};
+ return {cohortCount:base.cohortCount,evaluatedCohortCount:events.length,truncated:base.cohortCount>events.length,observed:Object.fromEntries(keys.map(k=>[k,events.filter(e=>e[k]).length])),allMatched:events.filter(e=>keys.every(k=>e[k])).length,byHorizon,opportunityByHorizon,events:events.slice(0,80),limitations:'同檔同日首筆A；B/C1/C2均須晚於A。C2為經部分核對的前端觀測。明細最多80組，統計使用全部載入樣本；未觀測與現金分開，完整配對有選擇偏誤；未觀測不等於未進場，不代表全策略績效。'};
 }
 module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,clearanceObservation,matchedRecovery,matchedRecoveryFour,eventId,evaluate,metrics,summarize};
