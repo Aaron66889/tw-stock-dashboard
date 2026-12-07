@@ -5077,9 +5077,15 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/market')return safeApi(res,'market',async()=>{const d=await deadline(live((u.searchParams.get('symbols')||'').split(',')),8500,null);return d||{ok:false,status:'TIMEOUT',source:'market',error:'外部行情來源逾時；前端將自動沿用最後成功資料並重試',fetchedAt:new Date().toISOString()}});
  if(u.pathname==='/api/context')return safeApi(res,'context',()=>cached('ctx',30000,context));
  if(u.pathname==='/api/taiex-history')return safeApi(res,'taiex-history',async()=>{const h=await taiexHistory();return{...h,ret5:periodReturn(h.rows,5),ret20:periodReturn(h.rows,20)}});
- if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',60000,async()=>{
+ if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>{
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+ const minute=Number(parts.hour)*60+Number(parts.minute),weekday=parts.weekday;
+ const regular=['Mon','Tue','Wed','Thu','Fri'].includes(weekday)&&minute>=570&&minute<960;
+ const closed=weekday==='Sat'||(weekday==='Sun'&&minute<1080)||(weekday==='Fri'&&minute>=1200);
+ return cachedSingleFlight('home-us-yahoo-v2',regular?120000:300000,async()=>{
  const symbols=['TSM','NVDA','QQQ','SPY','SOXX','DIA','NQ=F','ES=F','YM=F'];
  const memo=globalThis.__homeUsYahooLastGood||(globalThis.__homeUsYahooLastGood=new Map());
+ if(closed)return {ok:false,status:'WEEKEND_CLOSED',quotes:symbols.map(symbol=>{const p=memo.get(symbol);return p?{...p,stale:true,session:'unclassified',source:p.source+' | 休市參考'}:{symbol,ok:false,error:'Weekend market closed'}}),fetchedAt:new Date().toISOString()};
  const guard=globalThis.__homeUsYahooGuard||(globalThis.__homeUsYahooGuard={until:0,failures:0});
  if(Date.now()<guard.until)return {ok:false,status:'RATE_LIMIT_COOLDOWN',retryAt:new Date(guard.until).toISOString(),quotes:symbols.map(symbol=>{const p=memo.get(symbol);return p?{...p,stale:true,session:'unclassified',source:p.source+' | 舊報價／限流冷卻'}:{symbol,ok:false,error:'Yahoo rate limit cooldown'}}),fetchedAt:new Date().toISOString()};
  const quotes=await Promise.all(symbols.map(async symbol=>{let error;for(const host of ['query1.finance.yahoo.com','query2.finance.yahoo.com']){try{
@@ -5093,7 +5099,8 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){error=String(e.message||e);if(/HTTP 429/.test(error))break}}const prior=memo.get(symbol);return prior?{...prior,stale:true,session:'unclassified',source:prior.source+' | 舊報價／來源暫不可用',error}:{symbol,ok:false,error}}));
  if(quotes.some(q=>/HTTP 429/.test(q.error||''))){guard.failures++;guard.until=Date.now()+Math.min(3600000,300000*2**Math.min(guard.failures-1,4));}else if(quotes.some(q=>q.ok&&!q.stale)){guard.failures=0;guard.until=0;}
  return {ok:quotes.some(q=>q.ok&&!q.stale),retryAt:guard.until?new Date(guard.until).toISOString():null,quotes,fetchedAt:new Date().toISOString()};
- }));
+ });
+ });
  if(u.pathname==='/api/overseas')return safeApi(res,'overseas',()=>cached('ovs',45000,overseas));
  if(u.pathname==='/api/night-future')return safeApi(res,'night-future',()=>nightFuture());
  if(u.pathname==='/api/buy-model')return safeApi(res,'buy-model',async()=>{const d=await deadline(cachedSingleFlight('buymodel',8000,buyModel),21000,null);return d||{ok:false,status:'TIMEOUT',source:'buy-model',error:'模型外部資料逾時；不阻塞頁面，30秒後自動重試',fetchedAt:new Date().toISOString()}});
