@@ -738,11 +738,24 @@ function appendHistory(code,r,m,px){
 const ENTRY_TRACE_KEY='v124_entry_evidence_research_v1';
 let ENTRY_TRACE_LAST_KEYS={};
 let ENTRY_TRACE_PANEL_CACHE=null;
+const C2_UPLOAD_BUSY=new Set(),C2_UPLOAD_ATTEMPT=new Map();
+async function uploadRecoveryC2(code){
+ const key='gate-recovery-c2-local-v1',now=Date.now();
+ if(C2_UPLOAD_BUSY.has(code)||now-(C2_UPLOAD_ATTEMPT.get(code)||0)<20000)return;
+ const rows=loadJSON(key,[]),e=Array.isArray(rows)?rows.find(v=>v.code===code&&v.day===dayKey()&&!v.cloudSaved&&now-Date.parse(v.observedAt)>=0&&now-Date.parse(v.observedAt)<110000):null;
+ if(!e)return;
+ C2_UPLOAD_BUSY.add(code);C2_UPLOAD_ATTEMPT.set(code,now);
+ try{
+  const response=await fetch('/api/research/recovery-c2',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(e),signal:AbortSignal.timeout(8000)});
+  if(response.ok&&(await response.json()).ok){const latest=loadJSON(key,[]);if(Array.isArray(latest))saveJSON(key,latest.map(v=>v.code===e.code&&v.day===e.day&&v.observedAt===e.observedAt?{...v,cloudSaved:true}:v));}
+ }catch(_){}finally{C2_UPLOAD_BUSY.delete(code)}
+}
 function captureOfficialEntryTrace(code){
  try{
   const x=statusFor(code),q=lastLive?.quotes?.[code],r=x?.r,m=x?.m;
   if(!x||r?.error||!m)return false;
   if(!cashSessionIsOpenForNewConfirmation())return false;
+  void uploadRecoveryC2(code).catch(()=>{});
   // Loss of the live quote is itself relevant evidence. Never treat the model's
   // fallback r.price as a verified market observation.
   const validQuote=!!q&&q.last!==null&&q.last!==undefined&&
@@ -811,6 +824,7 @@ function captureOfficialEntryTrace(code){
    if(blocked&&layer&&row.fresh===true&&validQuote&&Number.isFinite(Date.parse(row.quoteAt))&&Math.abs(now-Date.parse(row.quoteAt))<=90000&&!records.some(v=>v.code===code&&v.day===today)){
     saveJSON(researchKey,[...records.filter(v=>v.day>=minDate),{code,day:today,observedAt:row.at,quoteTime:row.quoteAt,price:row.px,layer:layer.layer,executionLow:layer.executionLow,executionHigh:layer.executionHigh,confirmedAt:layer.confirmedAt,observationType:'RECOVERY_C2',classification:'LOCAL_FORWARD_SHADOW_ONLY'}].slice(-100));
    }
+   void uploadRecoveryC2(code).catch(()=>{});
   }catch(_){}
   // A full browser quota must never break official live-model refresh.
   try{
