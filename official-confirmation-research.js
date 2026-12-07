@@ -19,6 +19,7 @@ function ensureExecutionEnvelope(L,atr,i=0){
  return{low:L.executionLow,high:L.executionHigh};
 }
 function layerView(L,px){if(!L)return'WAIT';if(L.confirmed){if(L.gateBlocked)return'CONFIRMED_BLOCKED';const z=L.confirmedZone||L.zone,hi=Number.isFinite(L.executionHigh)?L.executionHigh:z.high,lo=Number.isFinite(L.executionLow)?L.executionLow:z.low;if(px>hi)return'CONFIRMED_ABOVE';if(px<lo)return'CONFIRMED_BELOW';return'CONFIRMED_IN'}if(L.invalid)return'INVALID';if(L.fastPass)return'FAST_PASS';if(L.forming)return'FORMING';return'WAIT'}
+function maintainedScoreFloor(L,rule){return rule.minScore-(L?.confirmed&&!L?.gateBlocked?3:0)}
 function normalizeLayerRuntime(L){
  if(!Array.isArray(L.samples))L.samples=[];
  if(!Array.isArray(L.priceSamples))L.priceSamples=[];
@@ -97,7 +98,7 @@ function step({code,r,quote,prior=null,nowMs,sessionOpen,executionFresh,ceiling,
   const gatePass=executionFresh&&!r.hardVeto&&!r.noBuyToday&&r.score>=rule.minScore;
   // Confirmation is latched for the day. Gate/score changes pause execution but never erase the historical confirmation snapshot.
   if(L.confirmed){
-   ensureExecutionEnvelope(L,atr,i);L.invalid=false;L.gateBlocked=!gatePass;L.gateBlockedReason=!gatePass?(!executionFresh?'模型或即時報價逾時，等待新有效行情':(r.hardVetoReason||r.noBuyReason||`分數低於 ${rule.minScore}`)):null;
+   ensureExecutionEnvelope(L,atr,i);const maintainPass=executionFresh&&!r.hardVeto&&!r.noBuyToday&&r.score>=maintainedScoreFloor(L,rule);L.invalid=false;L.gateBlocked=!maintainPass;L.gateBlockedReason=!maintainPass?(!executionFresh?'模型或即時報價逾時，等待新有效行情':(r.hardVetoReason||r.noBuyReason||`分數低於 ${rule.minScore}`)):null;
    return;
   }
   if(r.hardVeto){L.invalid=true;L.forming=false;L.fastPass=false;L.confirmCount=0;L.gateBlocked=true;L.gateBlockedReason=r.hardVetoReason||'Hard Gate';return}
@@ -131,6 +132,6 @@ function step({code,r,quote,prior=null,nowMs,sessionOpen,executionFresh,ceiling,
 
  updateOne(code,r);
  const model=STATE.models[code],px=Number(quote.last);
- return {model,permissions:model.layers.map((L,i)=>executionFresh===true&&sessionOpen===true&&!r.hardVeto&&!r.noBuyToday&&r.score>=LAYER_CONFIRM_RULES[i].minScore&&layerView(L,px)==='CONFIRMED_IN')};
+ return {model,permissions:model.layers.map((L,i)=>executionFresh===true&&sessionOpen===true&&!r.hardVeto&&!r.noBuyToday&&r.score>=maintainedScoreFloor(L,LAYER_CONFIRM_RULES[i])&&layerView(L,px)==='CONFIRMED_IN')};
 }
 module.exports={step,LAYER_CONFIRM_RULES,CONFIRM_RULE_VERSION};
