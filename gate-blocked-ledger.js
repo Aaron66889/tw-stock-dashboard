@@ -35,7 +35,7 @@ function observationCandidates(code,model,quote,data,{day,nowMs=Date.now()}={}){
    observedAt:new Date(nowMs).toISOString(),quoteFetchedAt:quote.serverFetchedAt,
    quoteTime:quote.time||null,source:String(quote.source||'').slice(0,100),
    price:round(current),zone:{low:round(z.low),high:round(z.high)},
-   initialDecision:'BLOCKED_HARD_GATE',officialScore:finite(model.score)?Number(model.score):null,
+   initialDecision:'BLOCKED_HARD_GATE',observationType:'INSIDE_ZONE',comparisonEligible:true,officialScore:finite(model.score)?Number(model.score):null,
    officialHardGate:true,reason:String(model.hardVetoReason).slice(0,180),
    environmentScore:finite(model.environmentScore)?Number(model.environmentScore):null,
    healthScore:finite(model.health?.score)?Number(model.health.score):null,
