@@ -143,4 +143,17 @@ function matchedRecovery(raw,bRows,cRows,hist,today){
  }
  return {cohortCount:events.length,bMatched:events.filter(e=>e.b).length,cMatched:events.filter(e=>e.c).length,allMatched:events.filter(e=>e.b&&e.c).length,byHorizon,events:events.slice(0,80),limitations:'同檔同日首筆A，B/C須在A之後；C僅Gate PASS代理。未配對樣本保留計數，完整配對績效有選擇偏誤，不代表全策略績效。'};
 }
-module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,clearanceObservation,matchedRecovery,eventId,evaluate,metrics,summarize};
+function matchedRecoveryFour(raw,bRows,cRows,dRows,hist,today){
+ const base=matchedRecovery(raw,bRows,cRows,hist,today);
+ const events=base.events.map(e=>{
+  const d=(dRows||[]).filter(v=>v.code===e.code&&v.day===e.day&&positive(v.price)&&Date.parse(v.quoteTime||v.observedAt)>Date.parse(e.a.quoteTime||e.a.observedAt)).sort((x,y)=>Date.parse(x.observedAt)-Date.parse(y.observedAt))[0]||null;
+  return {...e,d,outcomes:{...e.outcomes,d:d&&hist[e.code]?TREND.outcome(d.price,e.day,null,hist[e.code],today):null}};
+ });
+ const keys=['a','b','c','d'],byHorizon={};
+ for(const h of [5,20,60]){
+  const matched=events.filter(e=>keys.every(k=>Number.isFinite(e.outcomes[k]?.horizons?.[h]?.netReturnPct))&&new Set(keys.map(k=>e.outcomes[k].horizons[h].maturedOn)).size===1);
+  byHorizon[h]={matched:matched.length,byGroup:Object.fromEntries(keys.map(k=>[k,metrics(matched.map(e=>({outcome:e.outcomes[k]})),h)]))};
+ }
+ return {cohortCount:base.cohortCount,evaluatedCohortCount:events.length,truncated:base.cohortCount>events.length,observed:Object.fromEntries(keys.map(k=>[k,events.filter(e=>e[k]).length])),allMatched:events.filter(e=>keys.every(k=>e[k])).length,byHorizon,events,limitations:'同檔同日首筆A；B/C1/C2均須晚於A。C2為經部分核對的前端觀測。最多80組，完整配對有選擇偏誤；未觀測不等於未進場，不代表全策略績效。'};
+}
+module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,clearanceObservation,matchedRecovery,matchedRecoveryFour,eventId,evaluate,metrics,summarize};
