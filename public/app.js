@@ -1965,6 +1965,7 @@ function managePendingModelOrder(intent){
  if(!persistModelOrderIntent({...intent,orderState:'CANCELLED_USER_REPORTED',cancelledAt:new Date().toISOString()}))return alert('保存失敗');
  closeModelTrade();
  };panel.appendChild(b);
+ $('mtSaveBtn').textContent='確認券商全數成交並保存';
  $('modelTradeModal').classList.add('on');
 }
 function recordPendingModelOrder(){
@@ -2007,6 +2008,7 @@ function fillTrendTradeSnapshot(code,m){
  $('mtSnapshot').innerHTML=`<b>當下強勢加碼模型快照：</b>${m?.statusText||'—'}｜ETF趨勢強度 ${m?.score??'—'}/100<br>現價 ${fmt(m?.price)}｜20日突破位 ${trendLevelText(lv.breakout20)}｜執行帶 ${trendLevelText(lv.entryLow)}–${trendLevelText(lv.entryHigh)}｜最高追價線 ${trendLevelText(lv.maxChase)}<br>日線 20/60/120：${fmt(t.sma20)} / ${fmt(t.sma60)} / ${fmt(t.sma120)}｜週線20/40：${fmt(t.weekly20)} / ${fmt(t.weekly40)}｜20日動能 ${pct(t.momentum20)}｜相對大盤20/60日 ${pct(t.relative20)} / ${pct(t.relative60)}｜距突破 ${Number.isFinite(Number(t.distBreakAtr))?fmt(t.distBreakAtr)+' ATR':'—'}<br>歷史核心：${bt.signals||0}筆${bt.startDate&&bt.endDate?`｜${bt.startDate.slice(0,4)}～${bt.endDate.slice(0,4)}`:''}｜5日 ${pct(bt.avg5)}｜20日 ${pct(bt.avg20)}（勝率 ${pct(bt.win20)}）｜60日 ${pct(bt.avg60)}（勝率 ${pct(bt.win60)}）｜20日MAE/MFE ${fmt(bt.avgMAE20)}%/${fmt(bt.avgMFE20)}%｜假突破 ${pct(bt.fakeBreak5Rate)}`;
 }
 function openTrendTrade(code){
+ MODEL_ORDER_INTENT=null;
  const m=lastTrendBuy?.models?.[code];if(!m?.ok)return alert('強勢加碼模型尚未載入');
  if(m.status!=='TREND_BUY')return alert('目前尚未成立強勢加碼訊號；若仍要買，請記錄為自主買入。');
  setTradeEntryMode('trend');
@@ -2015,6 +2017,7 @@ function openTrendTrade(code){
  $('modelTradeModal').classList.add('on')
 }
 function openManualTrade(code){
+ MODEL_ORDER_INTENT=null;
  const x=statusFor(code);if(!x)return alert('模型尚未載入');
  setTradeEntryMode('manual');
  $('mtCode').value=code;$('mtPrice').value=Number(x.px).toFixed(2);$('mtShares').value='';
@@ -2025,14 +2028,16 @@ function closeModelTrade(){MODEL_ORDER_INTENT=null;$('modelTradeModal').classLis
 function saveModelTrade(){
  // Pending orders are user-reported; a later fill cannot be certified by current market state.
  const pendingIntent=MODEL_ORDER_INTENT?.orderState==='PENDING_USER_REPORTED'?MODEL_ORDER_INTENT:null;
- if(pendingIntent&&$('mtTradeType').value==='model'){
+ if(pendingIntent){
+  const latest=historicalOrderIntent(pendingIntent.code,pendingIntent.layer);
+  if(latest?.orderState!=='PENDING_USER_REPORTED'||latest.orderRecordedAt!==pendingIntent.orderRecordedAt||MODEL_TRADES.some(t=>t.snapshot?.orderIntent?.orderRecordedAt===pendingIntent.orderRecordedAt&&t.code===pendingIntent.code&&t.snapshot.orderIntent.layer===pendingIntent.layer))return alert('委託已處理或已有成交紀錄，請勿重複登錄。');
+  if($('mtTradeType').value!=='model')return alert('請關閉視窗後重新開啟委託管理。');
   const p=Number($('mtPrice').value),n=Number($('mtShares').value);
   if(pendingIntent.day!==dayKey()||pendingIntent.code!==$('mtCode').value||pendingIntent.layer!==Number($('mtLayer').value)||!(p>0)||p>pendingIntent.limitPrice+1e-8||n!==pendingIntent.shares)return alert('請核對原委託與實際成交；目前僅支援全數成交，部分成交請先保留委託並勿重複登錄。');
   if(!confirm('確認券商已全數成交？本筆保存原模型委託依據，但成交時風控未經獨立驗證，將列為自主成交並排除正式模型績效。'))return;
-  $('mtTradeType').value='manual';
- }
+  }
  if(incidentModelDay()&&$('mtTradeType').value!=='manual')return alert(incidentModelNotice());
- const code=$('mtCode').value,price=Number($('mtPrice').value),shares=Number($('mtShares').value),mode=$('mtTradeType').value,manual=mode==='manual',trendMode=mode==='trend',tradeType=manual?'manual':'model',modelFamily=manual?'manual':trendMode?'trend':'reasonable',layer=(manual||trendMode)?null:Number($('mtLayer').value);
+ const code=$('mtCode').value,price=Number($('mtPrice').value),shares=Number($('mtShares').value),mode=pendingIntent?'manual':$('mtTradeType').value,manual=mode==='manual',trendMode=mode==='trend',tradeType=manual?'manual':'model',modelFamily=manual?'manual':trendMode?'trend':'reasonable',layer=(manual||trendMode)?null:Number($('mtLayer').value);
  if(!Number.isFinite(price)||price<=0||price>1e7||!Number.isSafeInteger(shares)||shares<=0||(!manual&&!trendMode&&![1,2,3].includes(layer)))return alert(manual?'請確認成交價與整數股數':trendMode?'請確認成交價與整數股數':'請確認成交價、整數股數與層級');
  if(!manual&&!trendMode){const intent=MODEL_ORDER_INTENT;if(intent&&intent.code===code&&intent.layer===layer&&intent.day===dayKey()&&Number.isFinite(intent.executionLow)&&Number.isFinite(intent.executionHigh)&&(price<intent.executionLow||price>intent.executionHigh))return alert('成交價超出開啟委託時的確認執行帶，請核對券商成交紀錄。');const x=statusFor(code),L=x?.m?.layers?.[layer-1],rule=LAYER_CONFIRM_RULES[layer-1];if(!x||!officialExecutionSnapshotReady(code)||x.r.hardVeto||x.r.noBuyToday||!L?.confirmed||L.gateBlocked||!rule||x.r.score<maintainedScoreFloor(L,rule)||x.statuses[layer-1]!=='CONFIRMED_IN')return alert('這筆尚未通過正式L'+layer+'買點確認及Gate，不可以標記為正式模型買入。如已自主成交，請改用「自主買入」紀錄。');}
  let snapshot=null,signalText='';
