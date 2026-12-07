@@ -4922,6 +4922,17 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/market')return safeApi(res,'market',async()=>{const d=await deadline(live((u.searchParams.get('symbols')||'').split(',')),8500,null);return d||{ok:false,status:'TIMEOUT',source:'market',error:'外部行情來源逾時；前端將自動沿用最後成功資料並重試',fetchedAt:new Date().toISOString()}});
  if(u.pathname==='/api/context')return safeApi(res,'context',()=>cached('ctx',30000,context));
  if(u.pathname==='/api/taiex-history')return safeApi(res,'taiex-history',async()=>{const h=await taiexHistory();return{...h,ret5:periodReturn(h.rows,5),ret20:periodReturn(h.rows,20)}});
+ if(u.pathname==='/api/home-us-yahoo')return safeApi(res,'home-us-yahoo',()=>cachedSingleFlight('home-us-yahoo-v1',10000,async()=>{
+ const symbols=['TSM','NVDA','QQQ','SPY','SOXX','DIA','NQ=F','ES=F','YM=F'];
+ const quotes=await Promise.all(symbols.map(async symbol=>{try{
+ const d=await getJSONQuick('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval=1m&range=1d&includePrePost=true',{'Referer':'https://finance.yahoo.com/'},7000);
+ const r=d?.chart?.result?.[0],m=r?.meta||{},ts=r?.timestamp||[],cl=r?.indicators?.quote?.[0]?.close||[];let i=cl.length-1;while(i>=0&&!Number.isFinite(cl[i]))i--;
+ if(i<0||!ts[i])throw Error('No timestamped quote');
+ const last=cl[i],at=ts[i],p=m.currentTradingPeriod||{},session=at>=p.regular?.start&&at<p.regular?.end?'regular':at>=p.pre?.start&&at<p.pre?.end?'pre':at>=p.post?.start&&at<p.post?.end?'post':'unclassified';
+ return {symbol,last,asOf:new Date(at*1000).toISOString(),session,delayMinutes:m.exchangeDataDelayedBy??null,source:'Yahoo Finance 1m',ok:true};
+ }catch(e){return{symbol,ok:false,error:e.message}}}));
+ return {ok:quotes.some(q=>q.ok),quotes,fetchedAt:new Date().toISOString()};
+ }));
  if(u.pathname==='/api/overseas')return safeApi(res,'overseas',()=>cached('ovs',45000,overseas));
  if(u.pathname==='/api/night-future')return safeApi(res,'night-future',()=>nightFuture());
  if(u.pathname==='/api/buy-model')return safeApi(res,'buy-model',async()=>{const d=await deadline(cachedSingleFlight('buymodel',8000,buyModel),21000,null);return d||{ok:false,status:'TIMEOUT',source:'buy-model',error:'模型外部資料逾時；不阻塞頁面，30秒後自動重試',fetchedAt:new Date().toISOString()}});
