@@ -4929,7 +4929,8 @@ const server=http.createServer(async(req,res)=>{
  const r=d?.chart?.result?.[0],m=r?.meta||{},ts=r?.timestamp||[],cl=r?.indicators?.quote?.[0]?.close||[];let i=cl.length-1;while(i>=0&&!Number.isFinite(cl[i]))i--;
  if(i<0||!ts[i])throw Error('No timestamped quote');
  const last=cl[i],at=ts[i],p=m.currentTradingPeriod||{},session=at>=p.regular?.start&&at<p.regular?.end?'regular':at>=p.pre?.start&&at<p.pre?.end?'pre':at>=p.post?.start&&at<p.post?.end?'post':'unclassified';
- return {symbol,last,asOf:new Date(at*1000).toISOString(),session,delayMinutes:m.exchangeDataDelayedBy??null,source:'Yahoo Finance 1m',ok:true};
+ const prevClose=Number(m.chartPreviousClose??m.previousClose),changePct=prevClose>0?(last/prevClose-1)*100:null;
+ return {symbol,last,prevClose:prevClose>0?prevClose:null,changePct,referenceType:'Yahoo chart previous close',asOf:new Date(at*1000).toISOString(),session,delayMinutes:m.exchangeDataDelayedBy??null,source:'Yahoo Finance 1m',ok:true};
  }catch(e){return{symbol,ok:false,error:e.message}}}));
  return {ok:quotes.some(q=>q.ok),quotes,fetchedAt:new Date().toISOString()};
  }));
