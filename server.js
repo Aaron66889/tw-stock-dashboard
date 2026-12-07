@@ -4148,6 +4148,7 @@ async function gateLedgerReport(){
   sampleWindow:'最近最多500筆，依首次盤中觀測時間排序；不是全市場完整樣本',
   scanStatus:{...GATE_LEDGER_STATUS},eventCount:evaluated.length,
   summary:GATE_LEDGER.summarize(evaluated),events:evaluated.slice(0,80),
+  matchedRecovery:recoveryResult.error||clearanceResult.error?null:GATE_LEDGER.matchedRecovery(raw,recoveryResult.events,clearanceResult.events,hist,today),
   clearanceForward:{eventCount:clearanceResult.error?null:clearanceResult.events.length,error:clearanceResult.error,events:clearanceResult.events.slice(0,80),label:'C組Gate解除觀測，非正式買入確認'},
   recoveryForward:{eventCount:recoveryResult.error?null:recoveryResult.events.length,error:recoveryResult.error,events:recoveryResult.events.slice(0,80),label:'B組ETF止跌觀測，非正式交易訊號'},
   crossingForward:{eventCount:crossResult.error?null:crossResult.events.length,error:crossResult.error,byCode:Object.fromEntries(ETF.map(code=>[code,Object.fromEntries([1,2,3].map(layer=>['L'+layer,crossResult.events.filter(e=>e.code===code&&e.layer===layer).length]))])),events:crossResult.events.slice(0,80),label:'快速穿越觀測，非成交，不納入原始績效'},
