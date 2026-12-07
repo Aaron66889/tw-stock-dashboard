@@ -67,6 +67,22 @@ function crossingCandidates(code,previous,current,{day,nowMs=Date.now()}={}){
   return [{id:eventId(code,day,j+1)+'_CROSS',version:VERSION,code,day,layer:j+1,observedAt:new Date(nowMs).toISOString(),observationType:'CROSSED_ZONE',comparisonEligible:false,previousPrice:round(p.last),price:round(q.last),previousQuoteTime:p.time,quoteTime:q.time,zone:{low:round(z.low),high:round(z.high)},currentZone:{low:round(next.low),high:round(next.high)},evidence:'TWO_LIVE_QUOTES_BRACKET_ZONE_NO_FILL',classification:'FORWARD_SHADOW_ONLY'}];
  });
 }
+// Experimental B cohort: forward-only observed recovery, not an execution signal.
+function recoveryObservation(code,data,state,{day,nowMs=Date.now()}={}){
+ const q=data?.quotes?.[code],m=data?.models?.[code],t=Date.parse(q?.time||''),generated=Date.parse(data?.fetchedAt||'');
+ if(!CODES.includes(code)||!validDay(day)||!TREND.quoteValid(q,day,nowMs)||data?.modelFreshByCode?.[code]!==true||m?.modelVariant!=='official'||m.referenceReliable===false||m.corporateActionReferenceMissing===true||!positive(m.price)||Math.abs(Number(m.price)-Number(q.last))>Math.max(.02,Number(q.last)*.0006)||!Number.isFinite(t)||!Number.isFinite(generated)||generated>nowMs+15000||nowMs-generated>110000)return {state,event:null};
+ const blocked=m.hardVeto===true&&/至少兩項(?:獨立)?急殺/.test(String(m.hardVetoReason||''));
+ const price=Number(q.last);
+ let s=state?.day===day?{...state}:null;
+ if(!blocked)return {state:null,event:null};
+ if(!s||t-s.lastTime>90000)s={day,firstTime:t,firstPrice:price,low:price,lowTime:t,lastTime:t,count:1,emitted:false};
+ else if(t<=s.lastTime)return {state:s,event:null};
+ else {s.lastTime=t;s.count++;if(price<=s.low){s.low=price;s.lowTime=t;}}
+ const rebound=(price/s.low-1)*100;
+ if(s.emitted||s.count<3||t-s.lowTime<120000||rebound<0.8)return {state:s,event:null};
+ s.emitted=true;
+ return {state:s,event:{id:'__GATE_RECOVERY_B_'+code+'_'+day.replaceAll('-',''),version:'gate-recovery-shadow-v1',code,day,observedAt:new Date(nowMs).toISOString(),quoteTime:q.time,price:round(price),observedLow:round(s.low),lowTime:new Date(s.lowTime).toISOString(),reboundPct:round(rebound),firstBlockedPrice:round(s.firstPrice),sampleCount:s.count,observationType:'RECOVERY_B',classification:'FORWARD_SHADOW_ONLY',thresholds:{minReboundPct:0.8,minSinceLowMs:120000,maxGapMs:90000},evidence:'OBSERVED_ETF_REBOUND_WHILE_CRASH_GATE_ACTIVE_NOT_FILL'}};
+}
 function eventId(code,day,layer){return'__GATE_BLOCKED_EVT_'+code+'_'+day.replaceAll('-','')+'_L'+layer}
 function evaluate(record,rows,today){
  if(!record||!validDay(today))return null;
@@ -95,4 +111,4 @@ function summarize(events){
  return{events:all.length,byCode,
   byHorizon:Object.fromEntries([5,20,60].map(h=>[h,metrics(all,h)]))};
 }
-module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,eventId,evaluate,metrics,summarize};
+module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,eventId,evaluate,metrics,summarize};
