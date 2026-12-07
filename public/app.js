@@ -1923,6 +1923,12 @@ function fillTradeSnapshot(code,x,manual=false){
  const state=x.r.noBuyToday?'今日暫無合理買點':stageText(x.activeStatus,x.activeLayer+1),sx=shadowStatusFor(code),shadowLine=sx?`<br><b>Shadow：</b>① ${ztxt(sx.m.layers[0].zone)}　② ${ztxt(sx.m.layers[1].zone)}　③ ${ztxt(sx.m.layers[2].zone)}｜${sx.r?.criticalGate?.status||'BLOCKED'}｜${stageText(sx.activeStatus,sx.activeLayer+1)}`:'';
  $('mtSnapshot').innerHTML=`<b>當下模型快照：</b>① ${ztxt(x.m.layers[0].zone)}　② ${ztxt(x.m.layers[1].zone)}　③ ${ztxt(x.m.layers[2].zone)}<br>分數 ${x.r.score}/100｜防追高 ${x.r.chaseRisk}/100｜環境 ${x.r.environmentScore.toFixed(0)}｜成分健康 ${x.r.health?.usable?x.r.health.score+'/100':'未計分'}<br>模型狀態：${state}${gap==null?'':`｜現價較第一買點上緣 ${gap>=0?'+':''}${gap.toFixed(2)}%`}${shadowLine}${manual?'<br><b>本筆將標記為「自主買入」，不計入模型買入績效。</b>':''}`;
 }
+// Preserve the original permission at the time the user opens a model order.
+let MODEL_ORDER_INTENT=null;
+function captureModelOrderIntent(code,layer,x){
+ const L=x.m.layers[layer-1];
+ return {code,layer,day:dayKey(),authorizedAt:new Date().toISOString(),score:x.r.score,executionLow:L.executionLow,executionHigh:L.executionHigh,confirmedAt:L.confirmedAt,observedPrice:x.px,quoteObservationKey:liveObservationKey(code,x.r,x.px),modelFetchedAt:lastBuy?.fetchedAt||null};
+}
 function openModelTrade(code,layer=1){
  if(incidentModelDay())return alert(incidentModelNotice());
  const x=statusFor(code);if(!x)return alert('模型尚未載入');
@@ -1931,6 +1937,7 @@ function openModelTrade(code,layer=1){
  const selected=x.m?.layers?.[Number(layer)-1],rule=LAYER_CONFIRM_RULES[Number(layer)-1];
  if(!selected||!rule||!selected.confirmed||selected.gateBlocked||x.statuses?.[Number(layer)-1]!=='CONFIRMED_IN'||Number(x.r.score)<rule.minScore)
   return alert('第'+layer+'層尚未通過正式模型買入許可（包含確認狀態、執行價區、分數或Gate）；若自行買進，請記錄自主買入。');
+ MODEL_ORDER_INTENT=captureModelOrderIntent(code,Number(layer),x);
  setTradeEntryMode('model');
  $('mtCode').value=code;$('mtPrice').value=Number(x.px).toFixed(2);$('mtShares').value='';$('mtLayer').value=String(layer);
  fillTradeSnapshot(code,x,false);
@@ -1955,12 +1962,12 @@ function openManualTrade(code){
  fillTradeSnapshot(code,x,true);
  $('modelTradeModal').classList.add('on')
 }
-function closeModelTrade(){$('modelTradeModal').classList.remove('on')}
+function closeModelTrade(){MODEL_ORDER_INTENT=null;$('modelTradeModal').classList.remove('on')}
 function saveModelTrade(){
  if(incidentModelDay()&&$('mtTradeType').value!=='manual')return alert(incidentModelNotice());
  const code=$('mtCode').value,price=Number($('mtPrice').value),shares=Number($('mtShares').value),mode=$('mtTradeType').value,manual=mode==='manual',trendMode=mode==='trend',tradeType=manual?'manual':'model',modelFamily=manual?'manual':trendMode?'trend':'reasonable',layer=(manual||trendMode)?null:Number($('mtLayer').value);
  if(!Number.isFinite(price)||price<=0||price>1e7||!Number.isSafeInteger(shares)||shares<=0||(!manual&&!trendMode&&![1,2,3].includes(layer)))return alert(manual?'請確認成交價與整數股數':trendMode?'請確認成交價與整數股數':'請確認成交價、整數股數與層級');
- if(!manual&&!trendMode){const x=statusFor(code),L=x?.m?.layers?.[layer-1],rule=LAYER_CONFIRM_RULES[layer-1];if(!x||!officialExecutionSnapshotReady(code)||x.r.hardVeto||x.r.noBuyToday||!L?.confirmed||L.gateBlocked||!rule||x.r.score<rule.minScore||x.statuses[layer-1]!=='CONFIRMED_IN')return alert('這筆尚未通過正式L'+layer+'買點確認及Gate，不可以標記為正式模型買入。如已自主成交，請改用「自主買入」紀錄。');}
+ if(!manual&&!trendMode){const intent=MODEL_ORDER_INTENT;if(intent&&intent.code===code&&intent.layer===layer&&intent.day===dayKey()&&Number.isFinite(intent.executionLow)&&Number.isFinite(intent.executionHigh)&&(price<intent.executionLow||price>intent.executionHigh))return alert('成交價超出開啟委託時的確認執行帶，請核對券商成交紀錄。');const x=statusFor(code),L=x?.m?.layers?.[layer-1],rule=LAYER_CONFIRM_RULES[layer-1];if(!x||!officialExecutionSnapshotReady(code)||x.r.hardVeto||x.r.noBuyToday||!L?.confirmed||L.gateBlocked||!rule||x.r.score<rule.minScore||x.statuses[layer-1]!=='CONFIRMED_IN')return alert('這筆尚未通過正式L'+layer+'買點確認及Gate，不可以標記為正式模型買入。如已自主成交，請改用「自主買入」紀錄。');}
  let snapshot=null,signalText='';
  if(trendMode){
   const m=lastTrendBuy?.models?.[code];if(!m?.ok)return alert('強勢加碼模型尚未載入');
@@ -1975,6 +1982,7 @@ function saveModelTrade(){
   signalText=x.r.noBuyToday?'今日暫無合理買點':stageText(selectedLayerStatus,manual?x.activeLayer+1:layer);
   snapshot={modelFamily:manual?'manual':'reasonable',zones:x.m.layers.map(L=>({low:L.zone.low,high:L.zone.high,center:center(L.zone)})),confirmedSnapshots:x.m.layers.map(L=>L.confirmedZone?{zone:{low:L.confirmedZone.low,high:L.confirmedZone.high,center:center(L.confirmedZone)},at:L.confirmedAt||L.triggeredAt||null,price:L.confirmedPrice??null}:null),score:x.r.score,chaseRisk:x.r.chaseRisk,chaseWarningThreshold:x.r.chaseWarningThreshold??null,chaseHardThreshold:x.r.chaseHardThreshold??88,chaseCalibrationSource:x.r.chaseCalibration?.source||null,chaseCalibrationLockedDate:x.r.chaseCalibration?.lockedDate||null,chaseCalibrationLockStatus:x.r.chaseCalibration?.lockStatus||null,chaseCalibrationObservations:x.r.chaseCalibration?.observations??null,chaseCalibrationWalkForwardCount:x.r.chaseCalibration?.walkForwardCount??x.r.chaseCalibration?.walkForwardYears?.length??0,confirmationVersion:CONFIRM_RULE_VERSION,confirmationRule:LAYER_CONFIRM_RULES[layer?layer-1:0]||null,environmentScore:x.r.environmentScore,health:x.r.health||null,noBuyToday:!!x.r.noBuyToday,modelStatus:selectedLayerStatus||null,modelStatusText:signalText,executionAudit:manual?null:{selectedLayer:layer,selectedLayerStatus,activeLayerAtEntry:x.activeLayer+1,activeStatusAtEntry:x.activeStatus,gatePassed:!x.r.hardVeto&&!x.r.noBuyToday&&!x.m.layers[layer-1]?.gateBlocked,quoteAndModelFresh:officialExecutionSnapshotReady(code),minimumScore:LAYER_CONFIRM_RULES[layer-1]?.minScore??null,executionLow:Number.isFinite(x.m.layers[layer-1]?.executionLow)?x.m.layers[layer-1].executionLow:null,executionHigh:Number.isFinite(x.m.layers[layer-1]?.executionHigh)?x.m.layers[layer-1].executionHigh:null,observedPrice:Number.isFinite(x.px)?x.px:null,quoteObservationKey:liveObservationKey(code,x.r,x.px),modelFetchedAt:lastBuy?.fetchedAt||null,quoteReceivedAt:lastLive?.quotes?.[code]?.fetchTime||null,quoteServerFetchedAt:lastLive?.quotes?.[code]?.serverFetchedAt||null,confirmedAt:x.m.layers[layer-1]?.confirmedAt||null,gateBlockedReason:x.m.layers[layer-1]?.gateBlockedReason||null,recordedAt:new Date().toISOString()},priceVsFirstHighPct,night:lastNight?{last:lastNight.last,changePct:lastNight.changePct}:null,overseas:lastOverseas?.quotes?{NASDAQ:lastOverseas.quotes.NASDAQ?.changePct,SOX:lastOverseas.quotes.SOX?.changePct,TSM:lastOverseas.quotes.TSM?.changePct}:null,shadow:(()=>{const sx=shadowStatusFor(code);return sx?{zones:sx.m.layers.map(L=>({low:L.zone.low,high:L.zone.high,center:center(L.zone)})),confirmedSnapshots:sx.m.layers.map(L=>L.confirmedZone?{zone:{low:L.confirmedZone.low,high:L.confirmedZone.high,center:center(L.confirmedZone)},at:L.confirmedAt||L.triggeredAt||null,price:L.confirmedPrice??null}:null),status:sx.activeStatus,statusText:stageText(sx.activeStatus,sx.activeLayer+1),criticalGate:sx.r?.criticalGate||null,policy:sx.r?.shadowPolicy||null,confirmationVersion:SHADOW_CONFIRM_VERSION}:null})(),version:'V12.4',build:CLIENT_BUILD};
  }
+ if(!manual&&!trendMode&&MODEL_ORDER_INTENT?.code===code&&MODEL_ORDER_INTENT?.layer===layer&&MODEL_ORDER_INTENT?.day===dayKey())snapshot.orderIntent={...MODEL_ORDER_INTENT};
  const trade={id:'mt_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),code,name:NAME[code],tradeType,modelFamily,layer,entryAt:new Date().toISOString(),entryDate:dayKey(),entryPrice:price,shares,snapshot,exitAt:null,exitPrice:null,perf:null};
  markModelTradeDirty(trade);MODEL_TRADES.push(trade);
  try{modelSyncSaveLocal()}
