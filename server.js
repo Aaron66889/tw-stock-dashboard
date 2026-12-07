@@ -4036,6 +4036,8 @@ async function trendLedgerReport(){
 const GATE_LEDGER_INSTANCE=crypto.randomUUID();
 const GATE_LEDGER_STATUS={lastAttemptAt:null,lastSuccessAt:null,error:null,lastWrites:0};
 let GATE_LEDGER_SCANNING=false;
+let GATE_LEDGER_PREVIOUS=null;
+const GATE_CROSS_PENDING=new Map();
 async function gateLedgerRows(){
  if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY))return[];
  const rows=await supabaseRest('model_trades?code=eq.'+encodeURIComponent(GATE_LEDGER.RECORD_CODE)+
@@ -4068,6 +4070,12 @@ async function gateLedgerScan(){
  const data=RUNTIME.bm,now=Date.now();
  // Never fetch/recompute buyModel or external quotes merely to populate this ledger.
  // It only observes already-computed live, fresh official snapshots.
+ const previous=GATE_LEDGER_PREVIOUS;
+ if(data?.fetchedAt&&data.fetchedAt!==previous?.fetchedAt){
+  if(previous)for(const code of ETF)for(const candidate of GATE_LEDGER.crossingCandidates(code,previous,data,{day:clock.day,nowMs:now}))GATE_CROSS_PENDING.set(candidate.id,candidate);
+  GATE_LEDGER_PREVIOUS=data;
+ }
+ for(const [id,c] of GATE_CROSS_PENDING)if(c.day!==clock.day)GATE_CROSS_PENDING.delete(id);
  const candidates=ETF.flatMap(code=>{
   const args=[code,data?.models?.[code],data?.quotes?.[code],data,{day:clock.day,nowMs:now}];
   return[
@@ -4075,6 +4083,7 @@ async function gateLedgerScan(){
    ...GATE_DEDUP.observationCandidates(...args).map(candidate=>({candidate,storageCode:GATE_DEDUP.RECORD_CODE}))
   ];
  });
+ candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:'__GATE_CROSS__'})));
  if(!candidates.length)return;
  GATE_LEDGER_SCANNING=true;GATE_LEDGER_STATUS.lastAttemptAt=new Date(now).toISOString();
  try{
@@ -4082,11 +4091,11 @@ async function gateLedgerScan(){
   let writes=0;
   for(const {candidate,storageCode} of candidates){
    const old=(await cloudRowsById(candidate.id))[0];
-   if(old)continue; // Historical first live observation must remain immutable.
+   if(old){GATE_CROSS_PENDING.delete(candidate.id);continue;} // Historical first live observation must remain immutable.
    if(await conditionalCloudTradeWrite(null,{
     id:candidate.id,code:storageCode,
     entry_at:candidate.observedAt,payload:candidate
-   }))writes++;
+   })){writes++;GATE_CROSS_PENDING.delete(candidate.id);}
   }
   GATE_LEDGER_STATUS.lastWrites=writes;
   GATE_LEDGER_STATUS.lastSuccessAt=new Date().toISOString();GATE_LEDGER_STATUS.error=null;
