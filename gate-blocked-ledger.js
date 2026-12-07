@@ -119,8 +119,8 @@ function metrics(events,h){
  const x=events.map(e=>e.outcome?.horizons?.[h]).filter(x=>finite(x?.netReturnPct));
  return{matured:x.length,meanNetPct:round(mean(x.map(v=>Number(v.netReturnPct)))),
   winRatePct:x.length?round(x.filter(v=>v.netReturnPct>0).length/x.length*100):null,
-  meanMAEPct:round(mean(x.map(v=>Number(v.maePct)).filter(Number.isFinite))),
-  meanMFEPct:round(mean(x.map(v=>Number(v.mfePct)).filter(Number.isFinite)))};
+  meanMAEPct:round(mean(x.filter(v=>finite(v.maePct)).map(v=>Number(v.maePct)))),
+  meanMFEPct:round(mean(x.filter(v=>finite(v.mfePct)).map(v=>Number(v.mfePct))))};
 }
 function summarize(events){
  const all=events.filter(e=>CODES.includes(e.code)),byCode={};
