@@ -45,6 +45,11 @@ const DIVIDEND_SEED={
 const DIVIDEND_KNOWN_FUTURE={
  '00919':[{exDate:'2026-09-16',payDate:'2026-10-15',cash:605,shares:550,amount:1.10}]
 };
+// This verified schedule is a display fallback for the December 2026 distribution.
+const DIVIDEND_ANNOUNCEMENT_FALLBACK={
+ '00919':{amount:1.25,announcedOn:'2026-12-03',exDate:'2026-12-16',confirmDate:'2026-12-14',payDate:'2027-01-13',
+  estimated:true,status:'estimated',source:'群益投信配息時程、統一證券預估金額'}
+};
 function normalizeHoldingRecord(x){
  const t=String(x?.t||''),seed=DIVIDEND_SEED[t];
  const raw=Number(x?.dividendReceived),has=Number.isFinite(raw)&&raw>=0;
@@ -68,11 +73,14 @@ function dividendStats(code,holding){
  const auto=DIVIDEND_AUTO?.byCode?.[code];
  const currentShares=Number(holding?.s);
  const publicForecast=localDividendForecast(DIVIDEND_PUBLIC?.byCode?.[code],currentShares);
+ const announcement=DIVIDEND_ANNOUNCEMENT_FALLBACK[code];
+ const fallback=announcement&&announcement.announcedOn<=dayKey()?localDividendForecast(announcement,currentShares):null;
  if(auto&&Number.isFinite(Number(auto.received))){
   const shares=Number(holding?.s),currentShares=Number.isSafeInteger(shares)&&shares>=0?shares:null;
   const internal=localDividendForecast(auto.nextForecast,currentShares);
-  const forecast=publicForecast&&(!internal||publicForecast.exDate<=internal.exDate)?publicForecast:internal;
-  return{received:Number(auto.received)||0,pending:Number(auto.pending)||0,items:auto.locks||[],lastPaid:auto.lastPaid||null,nextPending:auto.nextPending||null,upcoming:localDividendForecast(auto.upcoming,currentShares),estimatedUpcoming:publicForecast||localDividendForecast(auto.estimatedUpcoming,currentShares),nextForecast:forecast,forecastSharesAsOf:auto.forecastSharesAsOf||null,version:auto.version||'div-auto-v2',asOf:auto.lastPaid?.payDate||auto.baseAsOf||DIVIDEND_SEED_ASOF,automatic:true,snapshotDay:auto.snapshotDay||DIVIDEND_AUTO.snapshotDay||null};
+  const forecast=[publicForecast,internal,fallback].filter(Boolean)
+   .sort((a,b)=>a.exDate.localeCompare(b.exDate)||Number(!!a.estimated)-Number(!!b.estimated))[0]||null;
+  return{received:Number(auto.received)||0,pending:Number(auto.pending)||0,items:auto.locks||[],lastPaid:auto.lastPaid||null,nextPending:auto.nextPending||null,upcoming:localDividendForecast(auto.upcoming,currentShares),estimatedUpcoming:publicForecast||localDividendForecast(auto.estimatedUpcoming,currentShares)||fallback,nextForecast:forecast,forecastSharesAsOf:auto.forecastSharesAsOf||null,version:auto.version||'div-auto-v2',asOf:auto.lastPaid?.payDate||auto.baseAsOf||DIVIDEND_SEED_ASOF,automatic:true,snapshotDay:auto.snapshotDay||DIVIDEND_AUTO.snapshotDay||null};
  }
  // Safe fallback while cloud/TWSE is loading: reconstructed seed + the one pre-auto 00919 entitlement.
  const today=dayKey(),seed=Number(DIVIDEND_SEED[code])||0,h=holding||H?.find?.(x=>x.t===code),raw=Number(h?.dividendReceived);
@@ -82,7 +90,7 @@ function dividendStats(code,holding){
  let effectiveAsOf=asOf;
  for(const e of items)if(e.received&&(!asOf||e.payDate>asOf)){received+=Number(e.cash)||0;if(!effectiveAsOf||e.payDate>effectiveAsOf)effectiveAsOf=e.payDate}
  const pending=items.filter(e=>e.pending&&(!asOf||e.payDate>asOf)).reduce((sum,e)=>sum+(Number(e.cash)||0),0);
- return{received,pending,items,lastPaid:null,nextPending:items.find(e=>e.pending&&(!asOf||e.payDate>asOf))||null,upcoming:null,estimatedUpcoming:publicForecast,nextForecast:publicForecast,version:DIVIDEND_LEDGER_VERSION,asOf:effectiveAsOf,automatic:false};
+ return{received,pending,items,lastPaid:null,nextPending:items.find(e=>e.pending&&(!asOf||e.payDate>asOf))||null,upcoming:null,estimatedUpcoming:publicForecast||fallback,nextForecast:publicForecast||fallback,version:DIVIDEND_LEDGER_VERSION,asOf:effectiveAsOf,automatic:false};
 }
 
 function money0(n){return hasNumber(n)?Math.round(Number(n)).toLocaleString():'—'}
@@ -1315,7 +1323,7 @@ function renderHoldings(){
   const sale=saleStats(h.t);realized+=sale.pnl;soldCost+=sale.cost;unknownFees||=sale.unknown;const withDivPnl=p!=null?p+ds.received+sale.pnl:null,withDivRet=withDivPnl!=null&&(c+sale.cost)?withDivPnl/(c+sale.cost)*100:null;
   cost+=c;if(v!=null)val+=v;dividendTotal+=ds.received;pendingDividendTotal+=ds.pending;estimatedDividendTotal+=Number(ds.nextForecast?.cashEstimate)||0;
   const est=ds.estimatedUpcoming;
-  const divNote=ds.automatic?(ds.pending>0?`全自動｜已鎖定待入帳 ${money0(ds.pending)}${ds.nextPending?.payDate?'（'+ds.nextPending.payDate.replaceAll('-','/')+'）':''}`:ds.upcoming?`全自動｜正式配息 ${fmt(ds.upcoming.amount)}/股｜${String(ds.upcoming.exDate||'').replaceAll('-','/')} 除息｜目前股數估 ${money0(ds.upcoming.cashEstimate)}`:est?`${est.status==='actual'?'正式公告':'預估公告'}｜${fmt(est.amount)}/股｜${String(est.exDate||'').replaceAll('-','/')} 除息｜目前股數估 ${money0(est.cashEstimate)}${est.confirmDate?'｜'+String(est.confirmDate).replaceAll('-','/')+' 確認':''}`:`全自動｜TWSE配息＋持股快照 ${String(ds.snapshotDay||DIVIDEND_AUTO.snapshotDay||'').replaceAll('-','/')}`):(ds.nextForecast?`正式配息公告｜${fmt(ds.nextForecast.amount)}元／股｜${ds.nextForecast.exDate.replaceAll('-','/')} 除息｜目前股數估 ${money0(ds.nextForecast.cashEstimate)}元`:(ds.pending>0?`自動資料載入中｜待入帳 ${money0(ds.pending)}${ds.nextPending?.payDate?'（'+ds.nextPending.payDate.replaceAll('-','/')+'）':''}`:`自動資料載入中｜基準截至 ${String(ds.asOf||DIVIDEND_SEED_ASOF).replaceAll('-','/')}`));
+  const divNote=ds.automatic?(ds.pending>0?`全自動｜已鎖定待入帳 ${money0(ds.pending)}${ds.nextPending?.payDate?'（'+ds.nextPending.payDate.replaceAll('-','/')+'）':''}`:ds.upcoming?`全自動｜正式配息 ${fmt(ds.upcoming.amount)}/股｜${String(ds.upcoming.exDate||'').replaceAll('-','/')} 除息｜目前股數估 ${money0(ds.upcoming.cashEstimate)}`:est?`${est.status==='actual'?'正式公告':'預估公告'}｜${fmt(est.amount)}/股｜${String(est.exDate||'').replaceAll('-','/')} 除息｜目前股數估 ${money0(est.cashEstimate)}${est.confirmDate?'｜'+String(est.confirmDate).replaceAll('-','/')+' 確認':''}`:`全自動｜TWSE配息＋持股快照 ${String(ds.snapshotDay||DIVIDEND_AUTO.snapshotDay||'').replaceAll('-','/')}`):(ds.nextForecast?`${ds.nextForecast.estimated?'預估配息':'正式配息公告'}｜${fmt(ds.nextForecast.amount)}元／股｜${ds.nextForecast.exDate.replaceAll('-','/')} 除息｜目前股數估 ${money0(ds.nextForecast.cashEstimate)}元`:(ds.pending>0?`自動資料載入中｜待入帳 ${money0(ds.pending)}${ds.nextPending?.payDate?'（'+ds.nextPending.payDate.replaceAll('-','/')+'）':''}`:`自動資料載入中｜基準截至 ${String(ds.asOf||DIVIDEND_SEED_ASOF).replaceAll('-','/')}`));
   cards+=`<div class="card"><div class="row"><b>${h.t}</b><b class="${cls(withDivRet)}">含息 ${pct(withDivRet)}</b></div><div class="grid6"><div class="box"><span class="k">持有</span><b>${Number(h.s).toLocaleString()}股</b></div><div class="box"><span class="k">平均成本</span><b>${fmt(h.c)}</b></div><div class="box"><span class="k">現價</span><b class="${etfPriceClass(h.t,px)}">${fmt(px)}${ETF.includes(h.t)?` <span class="etf-daily-pct">${etfDailyChangeText(h.t,px)}</span>`:''}</b></div><div class="box"><span class="k">未實現</span><b class="${cls(p)}">${p==null?'—':money0(p)}</b><small>${pct(r)}</small></div><div class="box"><span class="k">已實現損益</span><b class="${cls(sale.pnl)}">${money0(sale.pnl)}</b><small>${sale.unknown?'部分稅費未填，含毛利':'已扣已填稅費'}</small></div><div class="box"><span class="k">累積已領股息</span><b class="upc">${money0(ds.received)}</b><small>${divNote}</small></div><div class="box"><span class="k">含息總報酬</span><b class="${cls(withDivPnl)}">${withDivPnl==null?'—':money0(withDivPnl)}</b><small>${pct(withDivRet)}</small></div></div>${dividendTimelineMarkup(h.t,ds)}${ETF.includes(h.t)?`<button class="btn" onclick="recordHoldingSale(\'${h.t}\')">記錄自主賣出</button>`:'' }${sale.rows.map(x=>`<div class="note">${String(x.date).replace(/[^0-9-]/g,'')}｜賣出 ${Number(x.shares)}股 @ ${fmt(x.price)}｜成本 ${fmt(x.cost)}｜損益 ${money0(x.shares*(x.price-x.cost)-(x.fee||0)-(x.tax||0))}${x.fee==null||x.tax==null?'（稅費未填）':''}</div>`).join('')}</div>`;
  }
  $('holdings').innerHTML=cards;

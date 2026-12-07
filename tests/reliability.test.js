@@ -297,7 +297,7 @@ test('official dividend announcement is preferred over estimate for any of the f
 
 test('unconfirmed future dividends do not become invented forecasts; entitled cash stays separate',()=>{
  const c=client();
- c.run(`H=[{t:'0050',s:3380,c:79.65},{t:'0056',s:820,c:35.78},{t:'00878',s:4080,c:18.39},{t:'00919',s:650,c:20.78}];
+ c.run(`dayKey=()=> '2026-12-02'; H=[{t:'0050',s:3380,c:79.65},{t:'0056',s:820,c:35.78},{t:'00878',s:4080,c:18.39},{t:'00919',s:650,c:20.78}];
  DIVIDEND_AUTO={ready:true,snapshotDay:'2026-10-13',byCode:{
  '0050':{received:2954,pending:0,nextForecast:{exDate:'2026-11-15',amount:.4,sharesEstimate:3380,cashEstimate:1352,status:'estimated',estimated:true}},
  '0056':{received:3836,pending:0,nextForecast:{exDate:'2026-10-22',amount:1.72,sharesEstimate:820,cashEstimate:1410,status:'estimated',estimated:true}},
@@ -313,6 +313,20 @@ test('unconfirmed future dividends do not become invented forecasts; entitled ca
  assert.equal(c.run('dividendStats(\'00919\',H[3]).pending'),605);
  assert.equal(c.run('dividendStats(\'0056\',H[1]).nextForecast'),null);
  assert.equal(c.run('DIVIDEND_AUTO.byCode[\'00919\'].received'),1788);
+});
+
+test('00919 disclosed estimate survives missing sources until ex-date without changing earned cash',()=>{
+ const c=client();
+ c.run(`dayKey=()=> '2026-12-07'; DIVIDEND_AUTO={byCode:{'00919':{received:2393,pending:0}}};`);
+ const result=c.run("dividendStats('00919',{s:650})");
+ assert.equal(result.nextForecast.cashEstimate,813);
+ assert.equal(result.nextForecast.estimated,true);
+ assert.equal(result.received,2393);
+ assert.equal(result.pending,0);
+ c.run(`DIVIDEND_PUBLIC.byCode={'00919':{amount:1.30,status:'actual',estimated:false,exDate:'2026-12-16'}};`);
+ assert.equal(c.run("dividendStats('00919',{s:650}).nextForecast.amount"),1.30);
+ c.run(`dayKey=()=> '2026-12-16';`);
+ assert.equal(c.run("dividendStats('00919',{s:650}).nextForecast"),null);
 });
 
 test('dividend forecast fields escape external content and never mutate actual holdings',()=>{
