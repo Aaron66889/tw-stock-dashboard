@@ -4123,12 +4123,8 @@ async function gateLedgerLease(){
  }
  return false;
 }
-async function gateLedgerScan(){
- const clock=taipeiClock();if(!TREND_LEDGER.activeTradingWindow(clock)||GATE_LEDGER_SCANNING)return;
- if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY)){GATE_LEDGER_STATUS.error='Supabase未設定，無法跨服務保存';return}
- const data=RUNTIME.bm,now=Date.now();
- // Never fetch/recompute buyModel or external quotes merely to populate this ledger.
- // It only observes already-computed live, fresh official snapshots.
+function observeGateResearch(data=RUNTIME.bm,clock=taipeiClock(),now=Date.now()){
+ if(!TREND_LEDGER.activeTradingWindow(clock))return;
  const previous=GATE_LEDGER_PREVIOUS;
  if(data?.fetchedAt&&data.fetchedAt!==previous?.fetchedAt){
   if(previous)for(const code of ETF)for(const candidate of GATE_LEDGER.crossingCandidates(code,previous,data,{day:clock.day,nowMs:now}))GATE_CROSS_PENDING.set(candidate.id,candidate);
@@ -4146,6 +4142,15 @@ async function gateLedgerScan(){
   }
   GATE_LEDGER_PREVIOUS=data;
  }
+
+}
+async function gateLedgerScan(){
+ const clock=taipeiClock();if(!TREND_LEDGER.activeTradingWindow(clock)||GATE_LEDGER_SCANNING)return;
+ if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY)){GATE_LEDGER_STATUS.error='Supabase未設定，無法跨服務保存';return}
+ const data=RUNTIME.bm,now=Date.now();
+ // Never fetch/recompute buyModel or external quotes merely to populate this ledger.
+ // It only observes already-computed live, fresh official snapshots.
+ observeGateResearch(data,clock,now);
  for(const [id,c] of GATE_CROSS_PENDING)if(c.day!==clock.day)GATE_CROSS_PENDING.delete(id);
  const candidates=ETF.flatMap(code=>{
   const args=[code,data?.models?.[code],data?.quotes?.[code],data,{day:clock.day,nowMs:now}];
@@ -5115,6 +5120,7 @@ server.listen(PORT,'0.0.0.0',()=>{
  // Read-only opportunity ledger uses the existing background buyModel snapshot;
  // stagger behind the scheduled 120s model refresh and never query external prices.
  setTimeout(()=>gateLedgerScan().catch(()=>{}),16000);
+ setInterval(()=>{try{observeGateResearch()}catch(e){GATE_LEDGER_STATUS.observationError=String(e?.message||e).slice(0,240)}},10000);
  setInterval(()=>gateLedgerScan().catch(()=>{}),120000);
  setTimeout(()=>refreshBreadthRuntime(true).catch(()=>{}),8000);
  setInterval(()=>{const t=taipeiClock(),m=t.h*60+t.m;if(['Mon','Tue','Wed','Thu','Fri'].includes(t.weekday)&&m>=540&&BREADTH_RUNTIME.lockedDay!==t.day)refreshBreadthRuntime(false).catch(()=>{})},30000);
