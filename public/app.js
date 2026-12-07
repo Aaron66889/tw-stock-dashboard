@@ -563,7 +563,7 @@ function renderMarket(){
 }
 function renderExternal(){
  const n=lastNight||lastBuy?.nightFuture,o=lastOverseas||lastBuy?.overseas;
- const arr=[['WTX&',n?.available?`${fmt(n.last)} ${pct(n.changePct)}`:'—',n?.changePct],['NASDAQ',pct(o?.quotes?.NASDAQ?.changePct),o?.quotes?.NASDAQ?.changePct],['SOX',pct(o?.quotes?.SOX?.changePct),o?.quotes?.SOX?.changePct],['TSM ADR',pct(o?.quotes?.TSM?.changePct),o?.quotes?.TSM?.changePct]];
+ const arr=[['WTX&',n?.available?`${fmt(n.last)} ${pct(n.changePct)}`:'—',n?.changePct],['NASDAQ',pct(o?.quotes?.NASDAQ?.changePct),o?.quotes?.NASDAQ?.changePct],['SOX',pct(o?.quotes?.SOX?.changePct),o?.quotes?.SOX?.changePct]];
  $('homeExternal').innerHTML=arr.map(x=>`<div class="box"><span class="k">${x[0]}</span><b class="${cls(x[2])}">${x[1]}</b></div>`).join('');
  $('homeExternalText').innerHTML=n?.available?`<b>夜盤：</b>相對參考價 ${pct(n.changePct)}；距今晚最高 ${Number.isFinite(n.offHighPoints)?n.offHighPoints.toFixed(0)+'點 / '+pct(n.offHighPct):'—'}；短線 ${n.momentum?.direction||'累積中'}。`:`夜盤目前無可用資料${n?.reason?'：'+n.reason:''}。其他海外指標仍獨立更新。`
 }
