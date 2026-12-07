@@ -4073,6 +4073,7 @@ function officialSimObserve(code,data,day,now){
  const result=OFFICIAL_SIM.step({code,r:m,quote:q,prior,nowMs:qt,sessionOpen:true,executionFresh:true,ceiling,noSignalDays:0});
  if(!result)return [];
  OFFICIAL_SIM_STATE.set(code,{day,qt,model:result.model});
+ GATE_LEDGER_STATUS.officialSimByCode={...GATE_LEDGER_STATUS.officialSimByCode,[code]:{day,quoteTime:q.time,observedAt:new Date(now).toISOString(),score:m.score,hardVeto:!!m.hardVeto,permissions:result.permissions,continuity:!!prior}};
  return result.permissions.flatMap((allowed,i)=>allowed?[{id:'__OFFICIAL_SIM_'+code+'_'+day.replaceAll('-','')+'_L'+(i+1),version:'official-sim-v1',code,day,layer:i+1,price:Number(q.last),observedAt:new Date(now).toISOString(),quoteTime:q.time,observationType:'OFFICIAL_SIM',classification:'SERVER_REPLAY_SHADOW_ONLY',executionLow:result.model.layers[i].executionLow,executionHigh:result.model.layers[i].executionHigh,officialScore:m.score}]:[]);
 }
 
@@ -5114,6 +5115,8 @@ server.listen(PORT,'0.0.0.0',()=>{
   }));
  }).catch(e=>console.warn('[DIVIDEND-OFFICIAL-CHECK]',String(e.message||e))),12500);
  setInterval(refreshRuntime,120000);
+ // Reuse the existing single-flight cache; refresh only the official model during cash trading.
+ setInterval(async()=>{if(!TREND_LEDGER.activeTradingWindow(taipeiClock())||RUNTIME.refreshing||RUNTIME.officialSimRefreshing)return;const age=Date.now()-Date.parse(RUNTIME.bm?.fetchedAt||'');if(Number.isFinite(age)&&age<45000)return;RUNTIME.officialSimRefreshing=true;try{const d=await cachedSingleFlight('buymodel',8000,buyModel);if(d?.ok)RUNTIME.bm=d;}catch(e){GATE_LEDGER_STATUS.officialSimRefreshError=String(e?.message||e).slice(0,240)}finally{RUNTIME.officialSimRefreshing=false}},15000);
  // A/B forward signal sampling: cloud lease makes exactly one Render instance the scanner per cycle.
  setTimeout(()=>trendLedgerScan().catch(()=>{}),30000);
  setInterval(()=>trendLedgerScan().catch(()=>{}),5*60*1000);
