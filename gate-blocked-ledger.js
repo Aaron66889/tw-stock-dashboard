@@ -68,7 +68,7 @@ function crossingCandidates(code,previous,current,{day,nowMs=Date.now()}={}){
  });
 }
 // Experimental B cohort: forward-only observed recovery, not an execution signal.
-function recoveryObservation(code,data,state,{day,nowMs=Date.now()}={}){
+function recoveryObservation(code,data,state,{day,nowMs=Date.now()}={},minRebound=0.8){
  const q=data?.quotes?.[code],m=data?.models?.[code],t=Date.parse(q?.time||''),generated=Date.parse(data?.fetchedAt||'');
  if(!CODES.includes(code)||!validDay(day)||!TREND.quoteValid(q,day,nowMs)||data?.modelFreshByCode?.[code]!==true||m?.modelVariant!=='official'||m.referenceReliable===false||m.corporateActionReferenceMissing===true||!positive(m.price)||Math.abs(Number(m.price)-Number(q.last))>Math.max(.02,Number(q.last)*.0006)||!Number.isFinite(t)||!Number.isFinite(generated)||generated>nowMs+15000||nowMs-generated>110000)return {state,event:null};
  const blocked=m.hardVeto===true&&/至少兩項(?:獨立)?急殺/.test(String(m.hardVetoReason||''));
@@ -82,11 +82,21 @@ function recoveryObservation(code,data,state,{day,nowMs=Date.now()}={}){
  else if(t<=s.lastTime)return {state:s,event:null};
  else {s.lastTime=t;s.count++;if(price<=s.low){s.low=price;s.lowTime=t;s.lowMarket=market;}}
  const rebound=(price/s.low-1)*100;
- if(s.emitted||s.count<3||t-s.lowTime<120000||rebound<0.8)return {state:s,event:null};
+ if(s.emitted||s.count<3||t-s.lowTime<120000||rebound<minRebound)return {state:s,event:null};
  s.emitted=true;
- return {state:s,event:{id:'__GATE_RECOVERY_B_'+code+'_'+day.replaceAll('-',''),version:'gate-recovery-shadow-v1',code,day,observedAt:new Date(nowMs).toISOString(),quoteTime:q.time,price:round(price),observedLow:round(s.low),lowTime:new Date(s.lowTime).toISOString(),reboundPct:round(rebound),firstBlockedPrice:round(s.firstPrice),sampleCount:s.count,marketAtStart:s.initialMarket,marketAtLow:s.lowMarket,marketAtRecovery:market,marketRepair:Object.fromEntries(Object.keys(market).map(k=>[k,finite(market[k])&&finite(s.lowMarket?.[k])?round(market[k]-s.lowMarket[k]):null])),observationType:'RECOVERY_B',classification:'FORWARD_SHADOW_ONLY',thresholds:{minReboundPct:0.8,minSinceLowMs:120000,maxGapMs:90000},evidence:'OBSERVED_ETF_REBOUND_WHILE_CRASH_GATE_ACTIVE_NOT_FILL'}};
+ return {state:s,event:{id:'__GATE_RECOVERY_B_'+code+'_'+day.replaceAll('-',''),version:'gate-recovery-shadow-v1',code,day,observedAt:new Date(nowMs).toISOString(),quoteTime:q.time,price:round(price),observedLow:round(s.low),lowTime:new Date(s.lowTime).toISOString(),reboundPct:round(rebound),firstBlockedPrice:round(s.firstPrice),sampleCount:s.count,marketAtStart:s.initialMarket,marketAtLow:s.lowMarket,marketAtRecovery:market,marketRepair:Object.fromEntries(Object.keys(market).map(k=>[k,finite(market[k])&&finite(s.lowMarket?.[k])?round(market[k]-s.lowMarket[k]):null])),observationType:'RECOVERY_B',classification:'FORWARD_SHADOW_ONLY',thresholds:{minReboundPct:minRebound,minSinceLowMs:120000,maxGapMs:90000},evidence:'OBSERVED_ETF_REBOUND_WHILE_CRASH_GATE_ACTIVE_NOT_FILL'}};
 }
 // C precursor: first observed hard-Gate clearance after a verified crash episode.
+// Parallel forward-only rebound experiments; reuse existing verified observation logic.
+function parallelRecovery(code,data,state,opts){
+ const thresholds=[0.5,0.8,1,1.5],next={},events=[];
+ for(const threshold of thresholds){
+  const key=String(threshold),result=recoveryObservation(code,data,state?.[key],opts,threshold);
+  next[key]=result.state;
+  if(result.event)events.push({...result.event,id:'__GATE_SIM_REBOUND_'+code+'_'+opts.day.replaceAll('-','')+'_'+Math.round(threshold*100),observationType:'SIM_REBOUND',thresholdPct:threshold,version:'gate-simulation-v1'});
+ }
+ return {state:next,events};
+}
 function clearanceObservation(code,data,state,{day,nowMs=Date.now()}={}){
  const q=data?.quotes?.[code],m=data?.models?.[code],t=Date.parse(q?.time||''),g=Date.parse(data?.fetchedAt||'');
  if(!CODES.includes(code)||!validDay(day)||!TREND.quoteValid(q,day,nowMs)||data?.modelFreshByCode?.[code]!==true||m?.modelVariant!=='official'||m.referenceReliable===false||m.corporateActionReferenceMissing===true||!positive(m.price)||Math.abs(Number(m.price)-Number(q.last))>Math.max(.02,Number(q.last)*.0006)||!Number.isFinite(t)||!Number.isFinite(g)||g>nowMs+15000||nowMs-g>110000)return {state,event:null};
@@ -158,4 +168,4 @@ function matchedRecoveryFour(raw,bRows,cRows,dRows,hist,today){
  }
  return {cohortCount:base.cohortCount,evaluatedCohortCount:events.length,truncated:base.cohortCount>events.length,observed:Object.fromEntries(keys.map(k=>[k,events.filter(e=>e[k]).length])),allMatched:events.filter(e=>keys.every(k=>e[k])).length,byHorizon,opportunityByHorizon,events:events.slice(0,80),limitations:'同檔同日首筆A；B/C1/C2均須晚於A。C2為經部分核對的前端觀測。明細最多80組，統計使用全部載入樣本；未觀測與現金分開，完整配對有選擇偏誤；未觀測不等於未進場，不代表全策略績效。'};
 }
-module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,clearanceObservation,matchedRecovery,matchedRecoveryFour,eventId,evaluate,metrics,summarize};
+module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,recoveryObservation,parallelRecovery,clearanceObservation,matchedRecovery,matchedRecoveryFour,eventId,evaluate,metrics,summarize};
