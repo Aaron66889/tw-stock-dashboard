@@ -4040,6 +4040,22 @@ let GATE_LEDGER_PREVIOUS=null;
 const GATE_CROSS_PENDING=new Map();
 const GATE_RECOVERY_STATE=new Map();
 const GATE_SIM_STATE=new Map();
+const OFFICIAL_SIM=require('./official-confirmation-research');
+const OFFICIAL_SIM_STATE=new Map();
+function officialSimObserve(code,data,day,now){
+ const m=data?.models?.[code],q=data?.quotes?.[code],t=Date.parse(data?.fetchedAt||''),qt=Date.parse(q?.time||'');
+ if(!m||m.modelVariant!=='official'||data?.modelFreshByCode?.[code]!==true||!TREND_LEDGER.quoteValid(q,day,now)||!Number.isFinite(t)||now-t>90000||t>now+15000||!Number.isFinite(qt)||now-qt>90000||qt>now+15000||m.referenceReliable===false||m.corporateActionReferenceMissing===true||!Number.isFinite(Number(m.price))||Math.abs(Number(m.price)-Number(q.last))>Math.max(.02,Number(q.last)*.0006))return [];
+ const p=m.firstLayerCalibration?.sessionOpenPolicy,ceiling=Number(p?.active&&Number(p.maxFirstZoneHigh)>0?p.maxFirstZoneHigh:q.open);
+ if(!(ceiling>0)||!m.history||![m.raw?.first,m.raw?.second,m.raw?.third].every(z=>Number(z?.low)>0&&Number(z?.high)>=Number(z?.low)))return [];
+ const old=OFFICIAL_SIM_STATE.get(code);
+ if(old?.day===day&&qt<=old.qt)return [];
+ const prior=old?.day===day&&qt-old.qt<=90000?old.model:null;
+ const result=OFFICIAL_SIM.step({code,r:m,quote:q,prior,nowMs:qt,sessionOpen:true,executionFresh:true,ceiling,noSignalDays:0});
+ if(!result)return [];
+ OFFICIAL_SIM_STATE.set(code,{day,qt,model:result.model});
+ return result.permissions.flatMap((allowed,i)=>allowed?[{id:'__OFFICIAL_SIM_'+code+'_'+day.replaceAll('-','')+'_L'+(i+1),version:'official-sim-v1',code,day,layer:i+1,price:Number(q.last),observedAt:new Date(now).toISOString(),quoteTime:q.time,observationType:'OFFICIAL_SIM',classification:'SERVER_REPLAY_SHADOW_ONLY',executionLow:result.model.layers[i].executionLow,executionHigh:result.model.layers[i].executionHigh,officialScore:m.score}]:[]);
+}
+
 const GATE_CLEARANCE_STATE=new Map();
 async function gateLedgerRows(){
  if(!(SUPABASE_URL&&SUPABASE_SECRET_KEY))return[];
@@ -4097,6 +4113,7 @@ async function gateLedgerScan(){
  if(data?.fetchedAt&&data.fetchedAt!==previous?.fetchedAt){
   if(previous)for(const code of ETF)for(const candidate of GATE_LEDGER.crossingCandidates(code,previous,data,{day:clock.day,nowMs:now}))GATE_CROSS_PENDING.set(candidate.id,candidate);
   for(const code of ETF){
+   try{for(const event of officialSimObserve(code,data,clock.day,now))if(!GATE_CROSS_PENDING.has(event.id))GATE_CROSS_PENDING.set(event.id,event)}catch(e){GATE_LEDGER_STATUS.officialSimError=String(e?.message||e).slice(0,240)}
    const sim=GATE_LEDGER.parallelRecovery(code,data,GATE_SIM_STATE.get(code),{day:clock.day,nowMs:now});
    GATE_SIM_STATE.set(code,sim.state);
    for(const event of sim.events)if(!GATE_CROSS_PENDING.has(event.id))GATE_CROSS_PENDING.set(event.id,event);
@@ -4117,7 +4134,7 @@ async function gateLedgerScan(){
    ...GATE_DEDUP.observationCandidates(...args).map(candidate=>({candidate,storageCode:GATE_DEDUP.RECORD_CODE}))
   ];
  });
- candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:candidate.observationType==='SIM_REBOUND'?'__GATE_SIM_REBOUND__':candidate.observationType==='RECOVERY_B'?'__GATE_RECOVERY_B__':candidate.observationType==='RECOVERY_C_CLEAR'?'__GATE_RECOVERY_C_CLEAR__':'__GATE_CROSS__'})));
+ candidates.push(...Array.from(GATE_CROSS_PENDING.values(),candidate=>({candidate,storageCode:candidate.observationType==='OFFICIAL_SIM'?'__OFFICIAL_SIM__':candidate.observationType==='SIM_REBOUND'?'__GATE_SIM_REBOUND__':candidate.observationType==='RECOVERY_B'?'__GATE_RECOVERY_B__':candidate.observationType==='RECOVERY_C_CLEAR'?'__GATE_RECOVERY_C_CLEAR__':'__GATE_CROSS__'})));
  GATE_LEDGER_STATUS.lastObservationAt=new Date(now).toISOString();
  GATE_LEDGER_STATUS.candidateCount=candidates.length;
  if(!candidates.length){GATE_LEDGER_STATUS.phase='NO_CANDIDATES';return;}
