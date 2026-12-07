@@ -2588,6 +2588,25 @@ function buildEnvironment(code,ld,ctx,ovs,nf,health){
  const base=den?parts.reduce((s,x)=>s+x.v*x.w,0)/den*100:0;
  return{score:clamp(base,-100,100),baseScore:base,parts,breadth:broad};
 }
+// Crash entry is immediate; release requires sustained, complete recovery evidence.
+const CRASH_RELEASE_STATE=new Map();
+function stabilizeCrashGate(code,policy,env,now=Date.now()){
+ const day=new Date(now+8*3600000).toISOString().slice(0,10);
+ let s=CRASH_RELEASE_STATE.get(code);
+ if(!s||s.day!==day)s={day,latched:false,since:null,last:null,count:0};
+ const raw=policy.independent.blocked;
+ const complete=policy.evidenceComplete&&!policy.hardBlocked;
+ const key=[env.liveMarket?.time,env.liveTsmc?.time,env.breadth?.asOf,env.breadth?.time,env.breadth?.ratio].join('|');
+ if(raw){s.latched=true;s.since=null;s.last=null;s.count=0;}
+ else if(s.latched){
+  if(!complete){s.since=null;s.last=null;s.count=0;}
+  else {if(s.since===null){s.since=now;s.last=key;s.count=1;}else if(key!==s.last){s.last=key;s.count++;}
+   if(now-s.since>=120000&&s.count>=3)s.latched=false;
+  }
+ }
+ CRASH_RELEASE_STATE.set(code,s);
+ return {...policy,rawHardBlocked:policy.hardBlocked,releaseObservation:{active:s.latched&&!raw,elapsedMs:s.since===null?0:now-s.since,distinctSamples:s.count,requiredMs:120000,requiredSamples:3},hardBlocked:policy.hardBlocked||s.latched,reason:policy.reason||(s.latched?'急殺Gate恢復觀察：等待市場持續回穩，至少120秒及3次不同觀測':null)};
+}
 function modelOne(code,quote,hist,env,health,fresh=true,options={}){
  const cfg=options.cfgOverride||META[code].cfg,st=histStats(hist.rows,cfg.q),px=quote?.last??st.prevClose,prev=quote?.prevClose??st.prevClose,rawPrev=n(quote?.rawPrevClose)??prev;if(!(px>0&&prev>0))throw Error('No current price '+code);
  if(twAfterCashOpenNow()&&(!(n(quote?.open)>0)||quote?.openVerified!==true))throw Error('今日開盤價尚未跨來源核對，暫停正式買點，避免第一層高於開盤');
@@ -2621,9 +2640,10 @@ function modelOne(code,quote,hist,env,health,fresh=true,options={}){
  const marketCh=movePct(env.liveMarket),tsmcCh=movePct(env.liveTsmc),b=env.breadth?.usableForModel?env.breadth:null;
  const openRefMissing=cashOpenCapActive&&!(sessionOpen>0);
  const stale=!fresh||openRefMissing,corpActionBlocked=quote?.corporateActionReferenceMissing===true;
- const gatePolicy=OFFICIAL_GATE.evaluate({marketPct:marketCh,tsmcPct:tsmcCh,
+ const rawGatePolicy=OFFICIAL_GATE.evaluate({marketPct:marketCh,tsmcPct:tsmcCh,
   breadthRatio:b?.ratio??null,breadthUsable:!!b,environmentScore:env.score,
   fresh:!stale,corpActionBlocked});
+ const gatePolicy=options.variant==='shadow'?rawGatePolicy:stabilizeCrashGate(code,rawGatePolicy,env);
  const knife=gatePolicy.independent.count,hardVeto=gatePolicy.hardBlocked;
  const entryPolicy=SESSION_ENTRY.calculate({
   open:sessionOpen,referenceClose:prev,atr,environmentScore:env.score,chaseRisk,
