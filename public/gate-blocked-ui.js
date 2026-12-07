@@ -120,6 +120,26 @@ function simulationHtml(d){
  if(opp){h+='<details><summary>未觀測進場與現金對照</summary><div class="note">現金基準0%；未觀測不等於確定未進場。</div>';for(const days of [5,20,60]){const v=opp[days];h+='<div>'+days+'日成熟基礎樣本 '+num(v?.cohorts)+'｜'+['b','c','d'].map(k=>({b:'B',c:'C1',d:'C2'}[k])+' 未觀測 '+num(v?.byGroup?.[k]?.unobserved)+'筆').join('｜')+'</div>'}h+='</details>'}
  return h+'</section>';
 }
+function unifiedHtml(d){
+ if(!d?.ok)return '<div class="note">整合研究暫未取得；不影響既有前向研究。</div>';
+ let h='<section class="reading"><div class="sectiontitle">歷史代理回測 × 即時正式模擬</div><div class="note">歷史次日開盤代理與盤中觀測分開統計；持有期口徑不同，非實際成交。</div>';
+ if(d.historicalError||d.forwardError)h+='<div class="notice">'+esc([d.historicalError,d.forwardError].filter(Boolean).join('｜'))+'</div>';
+ for(const code of ['0050','0056','00878','00919']){
+ const x=d.byCode?.[code]||{},p=x.historical||{},f=x.forward||{},o=f.observation;
+ h+='<details><summary>'+code+'｜歷史 '+esc(p.status||'—')+'｜正式模擬 '+num(f.summary?.events)+'筆</summary><div class="note">歷史來源：'+esc(p.source||'—')+'｜'+esc(p.data?.firstEtfDay||'—')+' 至 '+esc(p.data?.lastEtfDay||'—')+'</div>';
+ h+='<div>最新觀測：'+esc(o?.observedAt||'—')+'｜分數 '+num(o?.score)+'｜'+(o?o.hardVeto?'硬Gate阻擋':'硬Gate未阻擋':'尚無觀測')+'</div>';
+ h+='<div style="overflow-x:auto"><table style="width:100%;white-space:nowrap"><thead><tr><th>策略／期間</th><th>成熟</th><th>淨報酬</th><th>勝率</th><th>MAE</th><th>MFE</th></tr></thead><tbody>';
+ for(const days of [5,20,60])for(const [label,v] of [['歷史急跌',p.summary?.results?.[days]?.unfiltered],['歷史反彈',p.summary?.results?.[days]?.reboundQualified],['即時正式模擬',f.summary?.byHorizon?.[days]]])h+='<tr><td>'+label+' '+days+'日</td><td>'+num(v?.matured)+'</td><td>'+pct(v?.meanNetPct)+'</td><td>'+pct(v?.winRatePct)+'</td><td>'+pct(v?.meanMAEPct)+'</td><td>'+pct(v?.meanMFEPct)+'</td></tr>';
+ h+='</tbody></table></div></details>';
+ }return h+'</section>';
+}
+let unifiedCache=null,unifiedAt=0;
+async function loadUnified(){
+ const dest=document.getElementById('unifiedSimulationResearch');if(!dest)return;
+ if(unifiedCache&&Date.now()-unifiedAt<300000){dest.innerHTML=unifiedHtml(unifiedCache);return}
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),20000);
+ try{const res=await fetch('/api/unified-simulation',{signal:ctl.signal});if(!res.ok)throw Error('HTTP '+res.status);const d=await res.json();if(d.ok){unifiedCache=d;unifiedAt=Date.now()}if(dest.isConnected)dest.innerHTML=unifiedHtml(d)}catch(e){if(dest.isConnected)dest.textContent='整合研究暫時無法取得：'+e.message}finally{clearTimeout(timer)}
+}
 function render(data){
  const dest=el();if(!dest)return;
  if(!data?.ok){dest.textContent='紀錄暫時無法載入：'+(data?.error||'請稍後重試');return}
@@ -155,7 +175,8 @@ function render(data){
   (st.lastSuccessAt?'最近成功 '+esc(st.lastSuccessAt.replace('T',' ').slice(0,19))+' UTC':'尚無成功寫入')+
   (st.error?'｜錯誤：'+esc(st.error):'')+
   '。'+esc(data.limitations||'')+'</div>';
- dest.innerHTML=html;
+ dest.innerHTML='<div id="unifiedSimulationResearch">整合研究讀取中…</div>'+html;
+ loadUnified();
 }
 async function load(force=false){
  const dest=el();if(!dest)return;
