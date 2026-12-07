@@ -4765,6 +4765,20 @@ const server=http.createServer(async(req,res)=>{
  // Commit one purchase as a recoverable server-side operation. The trade row must
  // exist before any holdings increment, and the holdings ledger deduplicates by trade ID.
  // A lost response is safe to replay; an old performance-upload queue cannot starve fills.
+ if(u.pathname==='/api/research/recovery-c2'&&req.method==='POST'){
+  if(!modelSyncConfigured()||!modelSyncAuthorized(req))return send(res,401,{ok:false,error:'研究同步尚未解鎖'});
+  try{
+   const e=await readJSONBody(req,4096),now=Date.now(),t=Date.parse(e.quoteTime),at=Date.parse(e.observedAt),code=String(e.code||''),day=ymdTaipei(),price=Number(e.price),lo=Number(e.executionLow),hi=Number(e.executionHigh);
+   if(!ETF.includes(code)||e.day!==day||!Number.isFinite(t)||!Number.isFinite(at)||Math.abs(now-at)>120000||Math.abs(at-t)>90000||!Number.isFinite(price)||price<=0||!Number.isFinite(lo)||!Number.isFinite(hi)||lo<=0||price<lo||price>hi||![1,2,3].includes(e.layer))return send(res,400,{ok:false,error:'C2觀測資料不符'});
+   const m=RUNTIME.bm?.models?.[code],q=RUNTIME.bm?.quotes?.[code];
+   if(!m||m.hardVeto!==false||m.noBuyToday||RUNTIME.bm?.modelFreshByCode?.[code]!==true||Math.abs(now-Date.parse(q?.time||''))>90000||!Number.isFinite(Number(q?.last))||Math.abs(Number(q.last)-price)>Math.max(.02,price*.003))return send(res,409,{ok:false,error:'後端行情或模型尚未核對'});
+   const id='__GATE_RECOVERY_C2_'+code+'_'+day.replaceAll('-','');
+   if((await cloudRowsById(id))[0])return send(res,200,{ok:true,duplicate:true});
+   const payload={id,code,day,price,layer:e.layer,executionLow:lo,executionHigh:hi,quoteTime:e.quoteTime,observedAt:e.observedAt,confirmedAt:e.confirmedAt,version:'gate-recovery-shadow-v1',observationType:'RECOVERY_C2',classification:'CLIENT_REPORTED_SHADOW_ONLY'};
+   const saved=await conditionalCloudTradeWrite(null,{id,code:'__GATE_RECOVERY_C2__',entry_at:payload.observedAt,payload});
+   return send(res,saved?200:409,{ok:!!saved});
+  }catch(e){return send(res,400,{ok:false,error:'C2研究寫入失敗'})}
+ }
  if(u.pathname==='/api/model-trades/commit-purchase'&&req.method==='POST'){
   if(!modelSyncConfigured())return send(res,503,{ok:false,error:'交易雲端同步尚未完成後端設定'});
   if(!modelSyncAuthorized(req))return send(res,401,{ok:false,error:'交易雲端同步尚未解鎖'});
