@@ -64,6 +64,22 @@
   while(region.children.length>4)region.removeChild(region.firstChild);
   setTimeout(()=>{try{item.remove()}catch(_){}},15000);
  }
+ async function desktop(title,options){
+  if(root.Notification?.permission!=='granted')throw Error('通知權限未允許');
+  if(navigator.serviceWorker){
+   try{
+    const reg=await navigator.serviceWorker.register('/notification-worker.js',{scope:'/notification-worker/'});
+    const end=Date.now()+5000;
+    while(!reg.active&&Date.now()<end)await new Promise(resolve=>setTimeout(resolve,100));
+    if(!reg.active)throw Error('通知Worker尚未啟動');
+    await reg.showNotification(title,options);
+    return 'Service Worker';
+   }catch(e){console.warn('[SIGNAL-ALERT] worker fallback',e)}
+  }
+  const n=new root.Notification(title,options);
+  n.onclick=()=>{root.focus();n.close()};
+  return 'Notification API';
+ }
  function emit(code,type,title,body,page){
   if(!enabled||!marketOpen())return false;
   const key=nowDay()+'|'+code+'|'+type;
@@ -75,9 +91,7 @@
   seen[key]=at;history.push({at,code,type,title,body,page,display});prune();
   toast(code+' '+title,body);beep();render();
   if(typeof root.Notification==='function'&&root.Notification.permission==='granted'){
-   try{const n=new root.Notification('台股戰情｜'+code+' '+title,{body,tag:'twstock-'+key,renotify:false,icon:'/icon.svg'});
-    n.onclick=()=>{try{root.focus()}catch(_){};if(typeof root.setPage==='function')root.setPage(page);try{n.close()}catch(_){}};
-   }catch(e){console.warn('[SIGNAL-ALERT] desktop notification unavailable',e?.message||e)}
+   void desktop('台股戰情｜'+code+' '+title,{body,tag:'twstock-'+key,renotify:false,icon:'/icon.svg'}).then(method=>setText('signalAlertStatus','桌面通知已提交｜'+method)).catch(e=>setText('signalAlertStatus','桌面通知失敗：'+String(e?.message||e)));
   }
   return true;
  }
@@ -100,10 +114,8 @@
   render();
   if(root.Notification.permission!=='granted'){toast('桌面通知未允許','請在網址列網站設定允許通知，再重新測試。');return}
   try{
-   const n=new root.Notification('台股戰情｜桌面通知測試',{body:'四檔ETF買點提醒測試，請確認Windows通知中心。',tag:'twstock-test',requireInteraction:true});
-   n.onshow=()=>setText('signalAlertStatus','桌面通知已觸發｜請確認Windows實際顯示');
-   n.onerror=()=>setText('signalAlertStatus','桌面通知發送錯誤｜請檢查Chrome及Windows通知設定');
-   n.onclick=()=>{root.focus();n.close()};
+   const method=await desktop('台股戰情｜桌面通知測試',{body:'四檔ETF買點提醒測試，請確認Windows通知中心。',tag:'twstock-test',requireInteraction:true});
+   setText('signalAlertStatus','桌面通知已提交｜'+method+'｜請確認Windows實際顯示');
    toast('桌面通知測試','已提出桌面通知請求，請確認Windows通知中心。');beep();
   }catch(e){setText('signalAlertStatus','桌面通知發送失敗：'+String(e?.message||e));}
  }
