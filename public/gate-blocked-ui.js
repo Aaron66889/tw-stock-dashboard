@@ -87,12 +87,24 @@ function dedupForwardHtml(data){
  return html+'</section>';
 }
 
+function recoveryHtml(d){
+ const m=d.matchedRecovery,b=d.recoveryForward,c=d.clearanceForward;
+ if(!b||!c)return '<div class="note">急殺修復研究等待新版服務。</div>';
+ let h='<section class="reading"><div class="sectiontitle">急殺後重新進場｜A／B／C 前向研究</div><div class="note">A：急殺落帶；B：止跌反彈；C：Gate PASS代理，非正式確認。全部是假設觀測，非成交。</div>';
+ h+='<div>B組 '+num(b.eventCount)+' 筆｜C組 '+num(c.eventCount)+' 筆｜穿越 '+num(d.crossingForward?.eventCount)+' 筆</div>';
+ if(b.error||c.error)h+='<div class="notice">'+esc(b.error||c.error)+'</div>';
+ if(m){h+='<div>同檔同日A樣本 '+num(m.cohortCount)+'｜B配對 '+num(m.bMatched)+'｜C配對 '+num(m.cMatched)+'｜完整配對 '+num(m.allMatched)+'</div>';
+ h+='<div style="overflow-x:auto"><table style="width:100%;white-space:nowrap"><thead><tr><th>期間／組別</th><th>成熟筆數</th><th>淨報酬</th><th>勝率</th><th>MAE</th><th>MFE</th></tr></thead><tbody>';
+ for(const days of [5,20,60])for(const k of ['a','b','c']){const s=m.byHorizon?.[days]?.byGroup?.[k];h+='<tr><td>'+days+'日 '+k.toUpperCase()+'</td><td>'+num(s?.matured)+'</td><td>'+pct(s?.meanNetPct)+'</td><td>'+pct(s?.winRatePct)+'</td><td>'+pct(s?.meanMAEPct)+'</td><td>'+pct(s?.meanMFEPct)+'</td></tr>';}
+ h+='</tbody></table></div><div class="note">'+esc(m.limitations)+'</div>';}
+ return h+'</section>';
+}
 function render(data){
  const dest=el();if(!dest)return;
  if(!data?.ok){dest.textContent='紀錄暫時無法載入：'+(data?.error||'請稍後重試');return}
  if(!data.storageReady){dest.innerHTML='<div class="notice">雲端保存尚未啟用；沒有假裝背景追蹤成功。'+esc(data.error||'')+'</div>';return}
  const sm=data.summary||{},n=data.eventCount||0;
- let html=octAuditHtml(data)+dedupForwardHtml(data)+'<div class="reading">累積觀察 '+num(n)+'筆（最近最多500筆）｜觀察日期至 '+esc(data.asOf)+
+ let html=recoveryHtml(data)+octAuditHtml(data)+dedupForwardHtml(data)+'<div class="reading">累積觀察 '+num(n)+'筆（最近最多500筆）｜觀察日期至 '+esc(data.asOf)+
   '｜<b>僅研究、未下單、不列入持股或正式交易績效</b>。記錄限於背景真正看見的報價，無法回填已錯過的盤中最低價。</div>';
  html+='<div class="grid4" style="margin-top:12px">';
  for(const code of ['0050','0056','00878','00919']){
