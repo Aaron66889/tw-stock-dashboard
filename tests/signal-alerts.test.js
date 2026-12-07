@@ -27,7 +27,7 @@ function client({permission='granted',enabled=false,sound=false}={}){
  NotificationMock.requestPermission=async()=>{NotificationMock.permission='granted';return'granted'};
  if(enabled)db.set('twstock_signal_alerts_v1',JSON.stringify({enabled:true,sound}));
  const ctx=vm.createContext({
-  console,Intl,Date:Clock,Number,JSON,
+  console,Intl,Date:Clock,Number,JSON, navigator:{},
   localStorage:{getItem:k=>db.get(k)||null,setItem:(k,v)=>db.set(k,String(v))},
   document:{readyState:'complete',getElementById:id=>dom.get(id)||null,createElement:()=>new Element()},
   setTimeout:()=>0,
@@ -43,7 +43,7 @@ function trend(overrides={}){
   models:{'00919':{ok:true,status:'TREND_BUY',price:32.49,score:95,levels:{entryLow:32.40,entryHigh:32.54,maxChase:32.64},shadowB:{status:'B_CANDIDATE'}}},...overrides};
 }
 function layers(){
- return{buy:{ok:true,dataFresh:true,fetchedAt:fixed,models:{'00919':{score:88,hardVeto:false,noBuyToday:false}}},
+ return{buy:{ok:true,dataFresh:true,modelFreshByCode:{'00919':true},fetchedAt:fixed,models:{'00919':{score:88,hardVeto:false,noBuyToday:false}}},
   state:{models:{'00919':{layers:[{confirmed:true,confirmedAt:fixed,executionLow:31,executionHigh:32,confirmedZone:{low:31,high:31.9}},
    {confirmed:false},{confirmed:false}]}}},
   live:{quotes:{'00919':{last:31.5,date:'2026-10-14',fetchTime:fixed,realtime:true}}}};
@@ -88,7 +88,7 @@ test('layers alert only for confirmed executable prices with fresh official mode
  assert.match(c.notifications[0].title,/L1 第一層正式確認/);
  const fail=[
   d=>d.state.models['00919'].layers[0].gateBlocked=true,
-  d=>d.buy.dataFresh=false,
+  d=>d.buy.modelFreshByCode['00919']=false,
   d=>d.live.quotes['00919'].last=34,
   d=>d.live.quotes['00919'].date='2026-10-13',
   d=>d.state.models['00919'].layers[0].confirmedAt='2026-10-13T02:00:00Z',
