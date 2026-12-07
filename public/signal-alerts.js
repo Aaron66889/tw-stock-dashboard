@@ -93,9 +93,19 @@
   return true;
  }
  function toggleSound(){sound=!sound;syncState();if(sound)prepareAudio();render();return sound}
- function test(){
-  prepareAudio();toast('通知測試','如果Chrome通知已允許，桌面也會收到這則測試訊息。');beep();
-  if(typeof root.Notification==='function'&&root.Notification.permission==='granted')try{new root.Notification('台股戰情｜通知測試',{body:'四檔ETF買點提醒已準備就緒。',tag:'twstock-test'})}catch(_){}
+ async function test(){
+  prepareAudio();
+  if(typeof root.Notification!=='function'){toast('桌面通知不可用','目前瀏覽器不支援桌面通知。');return}
+  if(root.Notification.permission==='default')try{await root.Notification.requestPermission()}catch(_){}
+  render();
+  if(root.Notification.permission!=='granted'){toast('桌面通知未允許','請在網址列網站設定允許通知，再重新測試。');return}
+  try{
+   const n=new root.Notification('台股戰情｜桌面通知測試',{body:'四檔ETF買點提醒測試，請確認Windows通知中心。',tag:'twstock-test',requireInteraction:true});
+   n.onshow=()=>setText('signalAlertStatus','桌面通知已觸發｜請確認Windows實際顯示');
+   n.onerror=()=>setText('signalAlertStatus','桌面通知發送錯誤｜請檢查Chrome及Windows通知設定');
+   n.onclick=()=>{root.focus();n.close()};
+   toast('桌面通知測試','已提出桌面通知請求，請確認Windows通知中心。');beep();
+  }catch(e){setText('signalAlertStatus','桌面通知發送失敗：'+String(e?.message||e));}
  }
  function observeLayers(state,buy,live){
   if(!enabled||!marketOpen()||!buy?.ok||!fresh(buy.fetchedAt,90000))return;
