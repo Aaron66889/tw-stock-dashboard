@@ -4192,6 +4192,21 @@ async function officialSimRows(){
  const rows=await supabaseRest('model_trades?code=eq.__OFFICIAL_SIM__&select=payload&order=entry_at.desc&limit=500',{timeoutMs:9000});
  return (rows||[]).map(r=>r.payload).filter(p=>p?.version==='official-sim-v1'&&ETF.includes(p.code)&&p.observationType==='OFFICIAL_SIM');
 }
+async function unifiedSimulationReport(){
+ const [historical,forward]=await Promise.allSettled([
+  cached('crash-gate-lab:v1',30*60*1000,crashGateLabReport),
+  cached('gate-blocked-forward:v1',30000,gateLedgerReport)
+ ]);
+ const h=historical.status==='fulfilled'?historical.value:null,f=forward.status==='fulfilled'?forward.value:null;
+ return {ok:!!(h?.ok||f?.ok),version:'unified-simulation-v1',asOf:ymdTaipei(),generatedAt:new Date().toISOString(),
+  historicalError:historical.status==='rejected'?String(historical.reason?.message||historical.reason):null,
+  forwardError:forward.status==='rejected'?String(forward.reason?.message||forward.reason):f?.officialSimulationForward?.error||f?.error||null,
+  byCode:Object.fromEntries(ETF.map(code=>{const x=h?.results?.[code];return [code,{
+   historical:{status:x?.status||'UNAVAILABLE',source:x?.source||null,historyOfficial:x?.historyOfficial??null,marketProxySource:x?.marketProxySource||null,data:x?.data||null,summary:x?.summary||null},
+   forward:{summary:f?.officialSimulationForward?.summary?.byCode?.[code]||null,observation:f?.scanStatus?.officialSimByCode?.[code]||null}
+  }]})),
+  methodology:{historical:'日K急跌與反彈代理，次日開盤進場；非正式三層訊號',forward:'實際盤中正式確認研究觀測；非券商成交',comparison:'分開呈現，不合併樣本、勝率或宣稱同策略優劣；歷史持有期含進場日，前瞻持有期排除進場日',costPct:0.385}};
+}
 async function gateLedgerReport(){
  const storageReady=!!(SUPABASE_URL&&SUPABASE_SECRET_KEY),today=ymdTaipei();
  if(!storageReady)return{ok:true,storageReady:false,version:GATE_LEDGER.VERSION,
@@ -5066,6 +5081,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/buy-model')return safeApi(res,'buy-model',async()=>{const d=await deadline(cachedSingleFlight('buymodel',8000,buyModel),21000,null);return d||{ok:false,status:'TIMEOUT',source:'buy-model',error:'模型外部資料逾時；不阻塞頁面，30秒後自動重試',fetchedAt:new Date().toISOString()}});
  if(u.pathname==='/api/trend-entry')return safeApi(res,'trend-entry',()=>cached('trend-entry',30000,trendEntryModel));
  if(u.pathname==='/api/trend-ab-forward'&&req.method==='GET')return safeApi(res,'trend-ab-forward',()=>cached('trend-ab-forward',20000,trendLedgerReport));
+ if(u.pathname==='/api/unified-simulation'&&req.method==='GET')return safeApi(res,'unified-simulation',()=>cachedSingleFlight('unified-simulation:v1',60000,unifiedSimulationReport));
  if(u.pathname==='/api/gate-blocked-forward'&&req.method==='GET')return safeApi(res,'gate-blocked-forward',()=>cached('gate-blocked-forward:v1',30000,gateLedgerReport));
  if(u.pathname==='/api/etf-history'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'etf-history',()=>ETF.includes(code)?etfHistory(code):Promise.resolve({ok:false,error:'unsupported code'}))}
  if(u.pathname==='/api/constituent-dashboard'){const code=u.searchParams.get('code')||'0050';return safeApi(res,'constituent-dashboard',()=>ETF.includes(code)?constituentDashboard(code):Promise.resolve({ok:false,error:'unsupported code'}))}
