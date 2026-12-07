@@ -54,6 +54,19 @@ function observationCandidates(code,model,quote,data,{day,nowMs=Date.now()}={}){
  }
  return out;
 }
+// Research-only crossing detector. Requires two distinct, verified live snapshots.
+function crossingCandidates(code,previous,current,{day,nowMs=Date.now()}={}){
+ const p=previous?.quotes?.[code],q=current?.quotes?.[code],m=current?.models?.[code],old=previous?.models?.[code];
+ if(!CODES.includes(code)||!validDay(day)||!TREND.quoteValid(p,day,nowMs)||!TREND.quoteValid(q,day,nowMs))return[];
+ const t0=Date.parse(p.time||''),t1=Date.parse(q.time||'');
+ if(!(t1>t0&&t1-t0<=90000)||previous?.modelFreshByCode?.[code]!==true||current?.modelFreshByCode?.[code]!==true||m?.modelVariant!=='official'||old?.modelVariant!=='official'||m?.hardVeto!==true||!/至少兩項(?:獨立)?急殺/.test(String(m.hardVetoReason||''))||m.referenceReliable===false||m.corporateActionReferenceMissing===true||old.referenceReliable===false||old.corporateActionReferenceMissing===true)return[];
+ if(!positive(m.price)||!positive(old.price)||Math.abs(Number(m.price)-Number(q.last))>Math.max(.02,Number(q.last)*.0006)||Math.abs(Number(old.price)-Number(p.last))>Math.max(.02,Number(p.last)*.0006))return[];
+ return ['first','second','third'].flatMap((key,j)=>{
+  const z=old.raw?.[key],next=m.raw?.[key];
+  if(!positive(z?.low)||!positive(z?.high)||z.high<z.low||!positive(next?.low)||!positive(next?.high)||next.high<next.low||!(Number(p.last)>Math.max(z.high,next.high)&&Number(q.last)<Math.min(z.low,next.low)))return[];
+  return [{id:eventId(code,day,j+1)+'_CROSS',version:VERSION,code,day,layer:j+1,observedAt:new Date(nowMs).toISOString(),observationType:'CROSSED_ZONE',comparisonEligible:false,previousPrice:round(p.last),price:round(q.last),previousQuoteTime:p.time,quoteTime:q.time,zone:{low:round(z.low),high:round(z.high)},currentZone:{low:round(next.low),high:round(next.high)},evidence:'TWO_LIVE_QUOTES_BRACKET_ZONE_NO_FILL',classification:'FORWARD_SHADOW_ONLY'}];
+ });
+}
 function eventId(code,day,layer){return'__GATE_BLOCKED_EVT_'+code+'_'+day.replaceAll('-','')+'_L'+layer}
 function evaluate(record,rows,today){
  if(!record||!validDay(today))return null;
@@ -82,4 +95,4 @@ function summarize(events){
  return{events:all.length,byCode,
   byHorizon:Object.fromEntries([5,20,60].map(h=>[h,metrics(all,h)]))};
 }
-module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,eventId,evaluate,metrics,summarize};
+module.exports={CODES,VERSION,RECORD_CODE,LEASE_ID,observationCandidates,crossingCandidates,eventId,evaluate,metrics,summarize};
